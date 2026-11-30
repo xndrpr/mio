@@ -12,6 +12,7 @@ use libmpv2::{events::Event, events::PropertyData, Format, Mpv};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use crate::power::NoSleep;
 use crate::video::VideoSurface;
 
 struct Session {
@@ -88,11 +89,22 @@ fn spawn_event_loop(app: AppHandle, mpv: Arc<Mpv>) {
                 let _ = app.emit("mpv", PropChange { name: name.into(), value });
             };
             let mut last_time = Instant::now() - Duration::from_secs(1);
+            // Keep the display awake only while a loaded file is actually playing.
+            let mut no_sleep = NoSleep::default();
+            let (mut loaded, mut paused) = (false, false);
             loop {
                 let Some(ev) = mpv.wait_event(1.0) else { continue };
                 match ev {
                     Ok(Event::Shutdown) => break,
                     Ok(Event::PropertyChange { name, change, .. }) => {
+                        match (name, &change) {
+                            ("pause", PropertyData::Flag(p)) => {
+                                paused = *p;
+                                no_sleep.set(loaded && !paused);
+                            }
+                            ("eof-reached", PropertyData::Flag(true)) => no_sleep.set(false),
+                            _ => {}
+                        }
                         if name == "time-pos" {
                             // ~4 updates/s is plenty for a seek bar.
                             if last_time.elapsed() < Duration::from_millis(250) {
@@ -118,12 +130,21 @@ fn spawn_event_loop(app: AppHandle, mpv: Arc<Mpv>) {
                         };
                         emit(name, value);
                     }
-                    Ok(Event::FileLoaded) => emit("file-loaded", true.into()),
-                    Ok(Event::EndFile(reason)) => emit("end-file", (reason as i64).into()),
+                    Ok(Event::FileLoaded) => {
+                        loaded = true;
+                        no_sleep.set(!paused);
+                        emit("file-loaded", true.into());
+                    }
+                    Ok(Event::EndFile(reason)) => {
+                        loaded = false;
+                        no_sleep.set(false);
+                        emit("end-file", (reason as i64).into());
+                    }
                     Ok(_) => {}
                     Err(e) => emit("error", mpv_err(e).into()),
                 }
             }
+            drop(no_sleep);
             // Last reference (render thread already joined): mpv_terminate_destroy runs here.
             drop(mpv);
             emit("closed", true.into());

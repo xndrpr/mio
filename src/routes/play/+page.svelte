@@ -128,6 +128,10 @@
 
   function onKey(e: KeyboardEvent) {
     poke();
+    if (e.metaKey || e.ctrlKey) return;
+    // Let focused controls handle their own keys (no double toggles / slider fights).
+    const t = e.target instanceof Element ? e.target : document.body;
+    if (t.closest("input, textarea") || (t.closest("button") && (e.key === " " || e.key === "Enter"))) return;
     switch (e.key) {
       case " ":
       case "k":
@@ -192,7 +196,7 @@
     <div class="error glass">
       <strong>Couldn't play this source</strong>
       <span>{player.error}</span>
-      <button class="btn-secondary" onclick={exit}>Back</button>
+      <button class="btn-secondary" onclick={exit}>Choose another source</button>
     </div>
   {/if}
 

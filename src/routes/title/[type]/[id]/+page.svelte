@@ -21,6 +21,7 @@
   let streamsError = $state("");
   let filter = $state<"All" | Quality>("All");
   let logoFailed = $state(false);
+  let retry = $state(0);
 
   // Load metadata whenever the route changes.
   $effect(() => {
@@ -60,6 +61,7 @@
   $effect(() => {
     const sid = streamId;
     const url = settings.aiostreamsUrl;
+    void retry;
     streams = [];
     filter = "All";
     if (!sid || !url) {
@@ -250,7 +252,10 @@
           <div class="skeleton best-skel"></div>
           <div class="skeleton list-skel"></div>
         {:else if streamsState === "error"}
-          <div class="notice"><strong>Couldn't load sources</strong><span>{streamsError}</span></div>
+          <div class="notice">
+            <strong>Couldn't load sources</strong><span>{streamsError}</span>
+            <button class="btn-secondary retry" onclick={() => (retry += 1)}>Try again</button>
+          </div>
         {:else if streamsState === "ok" && !streams.length}
           <div class="notice"><strong>No sources found</strong><span>AIOStreams returned nothing playable for this title.</span></div>
         {:else if best}
@@ -562,6 +567,13 @@
   }
   .notice span {
     color: var(--text-2);
+    font-size: 15px;
+  }
+  .retry {
+    align-self: flex-start;
+    margin-top: 10px;
+    height: 40px;
+    padding: 0 18px;
     font-size: 15px;
   }
   a.notice:hover {

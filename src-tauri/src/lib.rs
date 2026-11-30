@@ -1,4 +1,5 @@
 mod player;
+mod power;
 mod video;
 
 use tauri::Manager;
