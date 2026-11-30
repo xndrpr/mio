@@ -4,6 +4,8 @@
   import Nav from "$lib/components/Nav.svelte";
   import Shelf from "$lib/components/Shelf.svelte";
   import PosterCard from "$lib/components/PosterCard.svelte";
+  import ContinueCard from "$lib/components/ContinueCard.svelte";
+  import { library } from "$lib/library.svelte";
   import { getCatalog, art, type MetaPreview } from "$lib/cinemeta";
   import { playBest, posterUrl } from "$lib/play";
   import { GENRES } from "$lib/genres";
@@ -106,6 +108,14 @@
   {/if}
 
   <div class="rows">
+    {#if library.continueWatching.length}
+      <Shelf title="Up Next">
+        {#each library.continueWatching as p (p.metaId)}
+          <ContinueCard {p} />
+        {/each}
+      </Shelf>
+    {/if}
+
     <Shelf title="Top Films" note="from Cinemeta" seeAll="/discover?type=movie">
       {#each movies.slice(0, 10) as m, i (m.id)}
         <PosterCard item={m} rank={i + 1} width={250} />
@@ -128,6 +138,14 @@
         {#each Array(4) as _, i (i)}<div class="skel wide-skel"></div>{/each}
       {/each}
     </Shelf>
+
+    {#if library.list.length}
+      <Shelf title="My List" seeAll="/library">
+        {#each library.list.slice(0, 20) as item (item.id)}
+          <PosterCard {item} width={180} />
+        {/each}
+      </Shelf>
+    {/if}
 
     <Shelf title="Popular Films" seeAll="/discover?type=movie">
       {#each movies.slice(10, 30) as m (m.id)}

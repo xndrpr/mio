@@ -5,6 +5,8 @@
   import { getStreams, type Stream, type Quality } from "$lib/streams";
   import { settings } from "$lib/settings.svelte";
   import { playStream } from "$lib/play";
+  import { library, WATCHED } from "$lib/library.svelte";
+  import { formatTime } from "$lib/player.svelte";
 
   const type = $derived(page.params.type as MediaType);
   const id = $derived(page.params.id as string);
@@ -31,10 +33,13 @@
       .then((m) => {
         meta = m;
         if (t === "series") {
-          const eps = (m.videos ?? []).filter((v) => v.season > 0);
-          const first = eps.sort((a, b) => a.season - b.season || a.episode - b.episode)[0];
-          season = first?.season ?? 1;
-          episode = first ?? null;
+          const eps = (m.videos ?? [])
+            .filter((v) => v.season > 0)
+            .sort((a, b) => a.season - b.season || a.episode - b.episode);
+          const resumeId = library.resumePoint(i)?.videoId;
+          const start = eps.find((v) => v.id === resumeId) ?? eps[0];
+          season = start?.season ?? 1;
+          episode = start ?? null;
         }
       })
       .catch((e) => (metaError = String(e)));
@@ -87,9 +92,41 @@
     type === "series" && episode ? `${episodeLabel(episode)} · ${episode.name ?? episode.title ?? ""}` : "",
   );
 
+  const resumeAt = $derived(streamId ? library.resumeAt(streamId) : undefined);
+
   function play(s: Stream) {
     if (!meta || !streamId) return;
-    playStream(s, { type, metaId: id, videoId: streamId, name: meta.name, subtitle: subtitleLine || undefined });
+    playStream(s, {
+      type,
+      metaId: id,
+      videoId: streamId,
+      name: meta.name,
+      subtitle: subtitleLine || undefined,
+      start: resumeAt,
+    });
+  }
+
+  const inList = $derived(library.has(id));
+  function toggleList() {
+    if (!meta) return;
+    library.toggle({
+      id,
+      type,
+      name: meta.name,
+      poster: meta.poster?.replace("/poster/small/", "/poster/medium/"),
+      background: meta.background,
+      releaseInfo: meta.releaseInfo,
+      genres: meta.genres,
+    });
+  }
+
+  function epState(v: Video) {
+    const p = library.get(v.id);
+    if (!p || !p.duration) return { pct: 0, text: "" };
+    const f = p.time / p.duration;
+    if (f >= WATCHED) return { pct: 1, text: "Watched" };
+    if (p.time < 30) return { pct: 0, text: "" };
+    return { pct: f, text: `${formatTime(p.duration - p.time)} left` };
   }
 
   function pickEpisode(v: Video) {
@@ -145,7 +182,14 @@
         <div class="actions">
           <button class="btn-primary" disabled={!best} onclick={() => best && play(best)}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="#000" aria-hidden="true"><path d="M6 3.5v17l15-8.5z" /></svg>
-            {#if type === "series" && episode}Play {episodeLabel(episode)}{:else}Play{/if}
+            {resumeAt ? "Resume" : "Play"}{#if type === "series" && episode}&nbsp;{episodeLabel(episode)}{/if}
+          </button>
+          <button class="btn-secondary" onclick={toggleList} aria-pressed={inList}>
+            {#if inList}
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10" /></svg>In My List
+            {:else}
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>My List
+            {/if}
           </button>
           {#if trailer}
             <button class="btn-secondary" onclick={() => openUrl(`https://www.youtube.com/watch?v=${trailer.source}`)}>Trailer</button>
@@ -168,13 +212,21 @@
       </div>
       <div class="shelf">
         {#each episodes as v (v.id)}
+          {@const st = epState(v)}
           <button class="ep" class:current={episode?.id === v.id} onclick={() => pickEpisode(v)}>
             <span class="ep-art">
               {#if v.thumbnail}<img src={v.thumbnail} alt="" loading="lazy" />{/if}
+              {#if st.pct > 0}
+                <span class="ep-track"><span style="width: {st.pct * 100}%"></span></span>
+              {/if}
             </span>
             <span class="ep-n">Episode {v.episode}</span>
             <span class="ep-title">{v.name ?? v.title ?? `Episode ${v.episode}`}</span>
-            {#if v.released}<span class="ep-date">{new Date(v.released).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })}</span>{/if}
+            {#if st.text}
+              <span class="ep-date">{st.text}</span>
+            {:else if v.released}
+              <span class="ep-date">{new Date(v.released).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })}</span>
+            {/if}
           </button>
         {/each}
       </div>
@@ -207,7 +259,7 @@
               <svg width="18" height="18" viewBox="0 0 24 24" fill="#000" aria-hidden="true"><path d="M6 3.5v17l15-8.5z" /></svg>
             </span>
             <span class="best-text">
-              <span class="best-k">Best Match{best.cached ? " · Instant" : ""}</span>
+              <span class="best-k">{resumeAt ? `Resume from ${formatTime(resumeAt)} · ` : ""}Best Match{best.cached ? " · Instant" : ""}</span>
               <span class="best-label">{best.label}</span>
               <span class="best-meta">{best.meta}</span>
             </span>
@@ -425,6 +477,24 @@
     background: var(--surface-2);
     box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
     transition: transform 0.2s ease, box-shadow 0.2s ease;
+  }
+  .ep-art {
+    position: relative;
+  }
+  .ep-track {
+    position: absolute;
+    left: 14px;
+    right: 14px;
+    bottom: 12px;
+    height: 4px;
+    border-radius: 2px;
+    background: rgba(255, 255, 255, 0.3);
+  }
+  .ep-track span {
+    display: block;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--text);
   }
   .ep-art img {
     width: 100%;

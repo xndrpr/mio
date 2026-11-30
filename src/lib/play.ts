@@ -14,8 +14,13 @@ export interface PlayContext {
   start?: number;
 }
 
+export interface NavOpts {
+  /** Replace the current history entry (used when swapping episodes inside the player). */
+  replace?: boolean;
+}
+
 /** Open the player for a specific stream. */
-export function playStream(s: Stream, ctx: PlayContext) {
+export function playStream(s: Stream, ctx: PlayContext, opts: NavOpts = {}) {
   const q = new URLSearchParams({
     url: s.url,
     title: ctx.name,
@@ -25,28 +30,28 @@ export function playStream(s: Stream, ctx: PlayContext) {
   });
   if (ctx.subtitle) q.set("subtitle", ctx.subtitle);
   if (ctx.start && ctx.start > 5) q.set("t", String(Math.floor(ctx.start)));
-  return goto(`/play?${q}`);
+  return goto(`/play?${q}`, { replaceState: !!opts.replace });
 }
 
 /**
  * Play the first stream AIOStreams returns (its order is the user's ranking).
  * Falls back to the title page when nothing is configured or found.
  */
-export async function playBest(ctx: PlayContext): Promise<boolean> {
+export async function playBest(ctx: PlayContext, opts: NavOpts = {}): Promise<boolean> {
   if (!settings.aiostreamsUrl) {
-    goto(`/title/${ctx.type}/${ctx.metaId}`);
+    goto(`/title/${ctx.type}/${ctx.metaId}`, { replaceState: !!opts.replace });
     return false;
   }
   try {
     const [best] = await getStreams(settings.aiostreamsUrl, ctx.type, ctx.videoId);
     if (best) {
-      await playStream(best, ctx);
+      await playStream(best, ctx, opts);
       return true;
     }
   } catch (e) {
     console.warn(e);
   }
-  goto(`/title/${ctx.type}/${ctx.metaId}`);
+  goto(`/title/${ctx.type}/${ctx.metaId}`, { replaceState: !!opts.replace });
   return false;
 }
 

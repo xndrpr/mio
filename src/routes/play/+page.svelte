@@ -1,14 +1,82 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { page } from "$app/state";
   import { goto } from "$app/navigation";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { player, formatTime, trackLabel } from "$lib/player.svelte";
+  import { library, nextEpisode, WATCHED } from "$lib/library.svelte";
+  import { playBest } from "$lib/play";
+  import type { MediaType } from "$lib/cinemeta";
 
-  const url = page.url.searchParams.get("url") ?? "";
-  const title = page.url.searchParams.get("title") ?? "Now Playing";
-  const subtitle = page.url.searchParams.get("subtitle") ?? "";
-  const start = Number(page.url.searchParams.get("t") ?? 0);
+  const params = $derived(page.url.searchParams);
+  const url = $derived(params.get("url") ?? "");
+  const title = $derived(params.get("title") || "Now Playing");
+  const subtitle = $derived(params.get("subtitle") ?? "");
+  const mediaType = $derived((params.get("type") as MediaType) || "movie");
+  const metaId = $derived(params.get("meta") ?? "");
+  const videoId = $derived(params.get("video") ?? "");
+
+  // (Re)open whenever the stream URL changes — e.g. "next episode" swaps it in place.
+  $effect(() => {
+    const u = url;
+    const t = Number(params.get("t") ?? 0);
+    untrack(() => {
+      next = null;
+      nextDismissed = false;
+      if (u) player.open(u, t);
+    });
+  });
+
+  // ---- progress ----
+  function saveProgress() {
+    if (!metaId || !videoId || !player.loaded || !player.duration) return;
+    library.save({
+      videoId,
+      metaId,
+      type: mediaType,
+      name: title,
+      subtitle: subtitle || undefined,
+      time: player.time,
+      duration: player.duration,
+    });
+  }
+  onMount(() => {
+    const t = setInterval(saveProgress, 5000);
+    return () => {
+      clearInterval(t);
+      saveProgress();
+    };
+  });
+
+  // ---- up next (series) ----
+  let next = $state<Awaited<ReturnType<typeof nextEpisode>>>(null);
+  let nextDismissed = $state(false);
+  let nextLoading = $state(false);
+  const nearEnd = $derived(
+    player.duration > 0 && (player.ended || player.duration - player.time < 90 || player.time / player.duration >= WATCHED),
+  );
+  $effect(() => {
+    if (mediaType !== "series" || !nearEnd || next || !metaId || !videoId) return;
+    const [m, v] = [metaId, videoId];
+    untrack(() => {
+      saveProgress();
+      library.queueNext(m, v).then((n) => {
+        if (v === videoId) next = n;
+      });
+    });
+  });
+
+  async function playNext() {
+    if (!next) return;
+    nextLoading = true;
+    saveProgress();
+    const ok = await playBest(
+      { type: "series", metaId, videoId: next.video.id, name: next.name, subtitle: next.subtitle },
+      { replace: true },
+    );
+    nextLoading = false;
+    if (!ok) player.close();
+  }
 
   let controlsVisible = $state(true);
   let menuOpen = $state(false);
@@ -95,7 +163,6 @@
 
   onMount(() => {
     document.documentElement.classList.add("video");
-    if (url) player.open(url, start);
     poke();
     return () => {
       document.documentElement.classList.remove("video");
@@ -211,6 +278,22 @@
         >
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
         </button>
+        {#if next && !nextDismissed}
+          <div class="up-next glass">
+            <button class="up-next-main" onclick={playNext} disabled={nextLoading}>
+              <span class="up-next-art">
+                {#if next.video.thumbnail}<img src={next.video.thumbnail} alt="" />{/if}
+              </span>
+              <span>
+                <span class="up-next-k">{nextLoading ? "Finding a source…" : "Up Next"}</span>
+                <span class="up-next-t">{next.subtitle}</span>
+              </span>
+            </button>
+            <button class="up-next-x" aria-label="Dismiss up next" onclick={() => (nextDismissed = true)}>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+            </button>
+          </div>
+        {/if}
       </div>
 
       <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -499,6 +582,68 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .up-next {
+    display: flex;
+    align-items: center;
+    height: 56px;
+    padding: 6px 6px 6px 6px;
+    box-sizing: border-box;
+    border-radius: 14px;
+    max-width: 360px;
+  }
+  .up-next-main {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    height: 44px;
+    padding: 0 10px 0 0;
+    border: 0;
+    background: transparent;
+    text-align: left;
+  }
+  .up-next-main > span:last-child {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .up-next-art {
+    flex: 0 0 78px;
+    width: 78px;
+    height: 44px;
+    border-radius: 9px;
+    overflow: hidden;
+    background: var(--surface-2);
+  }
+  .up-next-art img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .up-next-k {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-2);
+  }
+  .up-next-t {
+    font-size: 15px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .up-next-x {
+    flex: 0 0 28px;
+    width: 28px;
+    height: 28px;
+    border-radius: 14px;
+    border: 0;
+    background: rgba(120, 120, 128, 0.35);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
   }
   .icon-btn.active {
     background: var(--text);
