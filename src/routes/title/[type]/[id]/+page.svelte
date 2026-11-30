@@ -373,7 +373,13 @@
             <button class="btn-secondary retry" onclick={() => (retry += 1)}>Try again</button>
           </div>
         {:else if streamsState === "ok" && !streams.length}
-          <div class="notice"><strong>No sources found</strong><span>AIOStreams returned nothing playable for this title.</span></div>
+          <div class="notice">
+            <strong>No sources found</strong>
+            <span>
+              AIOStreams returned an empty list for this title. If that happens for every title, the problem is in your
+              AIOStreams configuration: usually an expired debrid (TorBox) key, or filters that exclude everything.
+            </span>
+          </div>
         {:else if best}
           <button class="best" onclick={() => play(best)}>
             <span class="best-play">
