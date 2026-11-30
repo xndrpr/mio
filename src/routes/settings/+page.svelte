@@ -1,14 +1,48 @@
 <script lang="ts">
   import { settings, normalizeManifestUrl } from "$lib/settings.svelte";
   import { getManifest, LANG_CODES } from "$lib/streams";
+  import { invoke } from "@tauri-apps/api/core";
+  import { slide } from "svelte/transition";
+
+  interface StremioAddon {
+    name: string;
+    url: string;
+    host: string;
+    aiostreams: boolean;
+  }
 
   let input = $state(settings.aiostreamsUrl);
   let status = $state<{ ok: boolean; text: string } | null>(null);
   let testing = $state(false);
   let reveal = $state(false);
 
-  async function save(e: Event) {
-    e.preventDefault();
+  // ---- Import from Stremio (reads Stremio's addon list only when clicked) ----
+  const canImport = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+  let stremio = $state<StremioAddon[] | null>(null);
+  let stremioError = $state<string | null>(null);
+  let importing = $state(false);
+
+  async function loadStremio() {
+    importing = true;
+    stremioError = null;
+    try {
+      stremio = await invoke<StremioAddon[]>("stremio_stream_addons");
+    } catch (e) {
+      stremio = null;
+      stremioError = String(e);
+    } finally {
+      importing = false;
+    }
+  }
+
+  async function useAddon(a: StremioAddon) {
+    input = a.url;
+    stremio = null;
+    await save();
+  }
+
+  async function save(e?: Event) {
+    e?.preventDefault();
     const url = normalizeManifestUrl(input);
     if (!url) {
       settings.aiostreamsUrl = "";
@@ -55,6 +89,32 @@
         <button class="btn-primary small" type="submit" disabled={testing}>{testing ? "Checking…" : "Save"}</button>
       </div>
     </form>
+
+    {#if canImport}
+      <div class="import">
+        <button class="btn-secondary small" onclick={loadStremio} disabled={importing}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14" /></svg>
+          {importing ? "Reading Stremio…" : "Import from Stremio"}
+        </button>
+        <span class="fine">Uses the same addon as your Stremio app, so you get the same sources.</span>
+      </div>
+      {#if stremioError}
+        <p class="status bad">{stremioError}</p>
+      {/if}
+      {#if stremio}
+        <div class="addons" transition:slide={{ duration: 220 }}>
+          {#each stremio as a (a.url)}
+            <div class="addon">
+              <span class="addon-text">
+                <span class="addon-name">{a.name}{#if a.aiostreams}<span class="tag">AIOStreams</span>{/if}</span>
+                <span class="addon-host">{a.host}</span>
+              </span>
+              <button class="btn-primary small" onclick={() => useAddon(a)}>Use</button>
+            </div>
+          {/each}
+        </div>
+      {/if}
+    {/if}
     {#if status}
       <p class="status" class:bad={!status.ok}>{status.text}</p>
     {:else if masked}
@@ -145,6 +205,62 @@
   }
   .status.bad {
     color: #ffb4a8;
+  }
+  .import {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+    margin-top: 16px;
+  }
+  .import .fine {
+    margin: 0;
+  }
+  .import .btn-secondary {
+    gap: 8px;
+  }
+  .addons {
+    margin-top: 14px;
+    border-radius: 14px;
+    overflow: hidden;
+    background: #000;
+    border: 1px solid var(--line);
+  }
+  .addon {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 12px 14px;
+  }
+  .addon + .addon {
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .addon-text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .addon-name {
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .addon-host {
+    font-size: 13px;
+    color: var(--text-2);
+  }
+  .tag {
+    padding: 2px 7px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.12);
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .addon .small {
+    height: 36px;
+    padding: 0 18px;
   }
   .card + .card {
     margin-top: 20px;

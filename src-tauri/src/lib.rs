@@ -5,6 +5,7 @@ mod player;
 mod power;
 mod preview;
 mod probe;
+mod stremio;
 mod video;
 
 use tauri::{Emitter, Manager};
@@ -93,6 +94,7 @@ pub fn run() {
             player::player_close,
             player::player_preview,
             probe::probe_audio_tracks,
+            stremio::stremio_stream_addons,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Mio");
