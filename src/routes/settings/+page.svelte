@@ -35,6 +35,30 @@
     }
   }
 
+  // ---- Extra sources (e.g. Torrentio, which blocks shared AIOStreams servers) ----
+  let extraInput = $state("");
+  let extraStatus = $state<{ ok: boolean; text: string } | null>(null);
+  let addingExtra = $state(false);
+
+  async function addExtra(url: string, fallbackName = "Addon") {
+    const u = normalizeManifestUrl(url);
+    if (!u) return;
+    addingExtra = true;
+    extraStatus = null;
+    try {
+      const m = await getManifest(u);
+      settings.addExtraSource({ url: u, name: m.name || fallbackName });
+      extraInput = "";
+      extraStatus = { ok: true, text: `Added ${m.name || fallbackName}.` };
+    } catch (err) {
+      extraStatus = { ok: false, text: `Couldn't reach that addon (${err instanceof Error ? err.message : err}).` };
+    } finally {
+      addingExtra = false;
+    }
+  }
+
+  const hostOf = (u: string) => u.split("/")[2] ?? "";
+
   async function useAddon(a: StremioAddon) {
     input = a.url;
     stremio = null;
@@ -109,6 +133,7 @@
                 <span class="addon-name">{a.name}{#if a.aiostreams}<span class="tag">AIOStreams</span>{/if}</span>
                 <span class="addon-host">{a.host}</span>
               </span>
+              <button class="btn-secondary small" onclick={() => addExtra(a.url, a.name)}>Add as extra</button>
               <button class="btn-primary small" onclick={() => useAddon(a)}>Use</button>
             </div>
           {/each}
@@ -120,6 +145,37 @@
     {:else if masked}
       <p class="status">Saved: {masked}</p>
     {/if}
+    <p class="fine">Stored only on this Mac.</p>
+  </section>
+
+  <section class="card">
+    <h2>Extra sources</h2>
+    <p class="hint">
+      More stream addons, asked directly from this Mac alongside AIOStreams, with results merged into one list. Useful for
+      addons that block shared AIOStreams servers, like Torrentio. Paste the addon's manifest link, including your debrid
+      settings.
+    </p>
+    {#if settings.extraSources.length}
+      <div class="addons">
+        {#each settings.extraSources as src (src.url)}
+          <div class="addon">
+            <span class="addon-text">
+              <span class="addon-name">{src.name}</span>
+              <span class="addon-host">{hostOf(src.url)}</span>
+            </span>
+            <button class="btn-secondary small" onclick={() => settings.removeExtraSource(src.url)}>Remove</button>
+          </div>
+        {/each}
+      </div>
+    {/if}
+    <form class="extra-form" onsubmit={(e) => { e.preventDefault(); addExtra(extraInput); }}>
+      <label for="extra" class="sr">Addon manifest URL</label>
+      <div class="row">
+        <input id="extra" type="password" bind:value={extraInput} placeholder="https://torrentio.strem.fun/…/manifest.json" autocomplete="off" spellcheck="false" />
+        <button class="btn-primary small" type="submit" disabled={addingExtra || !extraInput.trim()}>{addingExtra ? "Checking…" : "Add"}</button>
+      </div>
+    </form>
+    {#if extraStatus}<p class="status" class:bad={!extraStatus.ok}>{extraStatus.text}</p>{/if}
     <p class="fine">Stored only on this Mac.</p>
   </section>
 
@@ -261,6 +317,20 @@
   .addon .small {
     height: 36px;
     padding: 0 18px;
+  }
+  .extra-form {
+    margin-top: 14px;
+  }
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  .addon .btn-secondary.small {
+    height: 36px;
+    padding: 0 16px;
   }
   .card + .card {
     margin-top: 20px;

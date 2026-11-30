@@ -2,17 +2,28 @@
 
 const KEY = "mio:settings";
 
+export interface ExtraSource {
+  /** Manifest URL (may contain the user's debrid key — stored locally only). */
+  url: string;
+  /** Addon name from its manifest, e.g. "Torrentio". */
+  name: string;
+}
+
 interface SettingsData {
   aiostreamsUrl: string;
   /** Preferred audio language (display name), "" = original / English. */
   audioLanguage: string;
+  /** Additional stream addons queried directly from this Mac (e.g. Torrentio). */
+  extraSources: ExtraSource[];
 }
+
+const DEFAULTS: SettingsData = { aiostreamsUrl: "", audioLanguage: "", extraSources: [] };
 
 function load(): SettingsData {
   try {
-    return { aiostreamsUrl: "", audioLanguage: "", ...JSON.parse(localStorage.getItem(KEY) ?? "{}") };
+    return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") };
   } catch {
-    return { aiostreamsUrl: "", audioLanguage: "" };
+    return { ...DEFAULTS };
   }
 }
 
@@ -25,6 +36,30 @@ class Settings {
   set aiostreamsUrl(v: string) {
     this.#data.aiostreamsUrl = normalizeManifestUrl(v);
     localStorage.setItem(KEY, JSON.stringify(this.#data));
+  }
+
+  #save() {
+    localStorage.setItem(KEY, JSON.stringify(this.#data));
+  }
+
+  get extraSources(): ExtraSource[] {
+    return this.#data.extraSources ?? [];
+  }
+  addExtraSource(src: ExtraSource) {
+    const url = normalizeManifestUrl(src.url);
+    if (!url || url === this.#data.aiostreamsUrl || this.extraSources.some((s) => s.url === url)) return;
+    this.#data.extraSources = [...this.extraSources, { url, name: src.name }];
+    this.#save();
+  }
+  removeExtraSource(url: string) {
+    this.#data.extraSources = this.extraSources.filter((s) => s.url !== url);
+    this.#save();
+  }
+
+  /** Every stream source: AIOStreams first, then extras. */
+  get allSources(): ExtraSource[] {
+    const main = this.#data.aiostreamsUrl ? [{ url: this.#data.aiostreamsUrl, name: "AIOStreams" }] : [];
+    return [...main, ...this.extraSources];
   }
 
   get audioLanguage() {

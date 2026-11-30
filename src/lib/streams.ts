@@ -1,6 +1,6 @@
 /** Streams from the user's AIOStreams addon (Stremio stream protocol). */
 
-import { addonBase } from "./settings.svelte";
+import { addonBase, settings } from "./settings.svelte";
 import type { MediaType } from "./cinemeta";
 
 export interface RawStream {
@@ -17,6 +17,8 @@ export type HdrType = "Dolby Vision" | "HDR10+" | "HDR10" | "HDR" | "SDR";
 
 export interface Stream {
   key: string;
+  /** Which addon it came from ("AIOStreams", "Torrentio", …). */
+  provider: string;
   url: string;
   quality: Quality;
   label: string; // "2160p · HDR10 · WEB-DL"
@@ -60,6 +62,38 @@ export async function getStreamsWithNotices(
 
 export async function getStreams(manifestUrl: string, type: MediaType, id: string): Promise<Stream[]> {
   return (await getStreamsWithNotices(manifestUrl, type, id)).streams;
+}
+
+/**
+ * Streams from every configured source (AIOStreams first, then extra addons such as
+ * Torrentio), fetched in parallel from this Mac. The same file found by two addons is
+ * shown once; a failing source becomes a notice instead of breaking the list.
+ */
+export async function getAllStreams(type: MediaType, id: string): Promise<{ streams: Stream[]; notices: string[] }> {
+  const sources = settings.allSources;
+  const results = await Promise.all(
+    sources.map(async (src, si) => {
+      try {
+        const r = await getStreamsWithNotices(src.url, type, id);
+        return {
+          streams: r.streams.map((st) => ({ ...st, provider: src.name, key: `${si}:${st.key}` })),
+          notices: r.notices.map((n) => (si === 0 ? n : `${src.name}: ${n}`)),
+        };
+      } catch (e) {
+        return { streams: [], notices: [`${src.name}: ${e instanceof Error ? e.message : e}`] };
+      }
+    }),
+  );
+  const seen = new Set<string>();
+  const streams: Stream[] = [];
+  for (const r of results)
+    for (const st of r.streams) {
+      const id = st.filename ? `${st.filename}|${st.size ?? ""}` : st.url;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      streams.push(st);
+    }
+  return { streams, notices: results.flatMap((r) => r.notices) };
 }
 
 export async function getManifest(manifestUrl: string): Promise<{ name: string; version?: string; description?: string }> {
@@ -125,6 +159,7 @@ function parseStream(s: RawStream, i: number): Stream {
 
   return {
     key: `${i}:${s.url}`,
+    provider: "AIOStreams",
     url: s.url!,
     quality,
     label: label || firstLine(s.title || s.description || s.name || "Stream"),

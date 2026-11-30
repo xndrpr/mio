@@ -2,7 +2,7 @@
   import { page } from "$app/state";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { getMeta, episodeLabel, type Meta, type MediaType, type Video } from "$lib/cinemeta";
-  import { getStreamsWithNotices, type Stream, type Quality } from "$lib/streams";
+  import { getAllStreams, type Stream, type Quality } from "$lib/streams";
   import { settings } from "$lib/settings.svelte";
   import { playStream } from "$lib/play";
   import { library, WATCHED } from "$lib/library.svelte";
@@ -31,7 +31,7 @@
   let streamsState = $state<"idle" | "loading" | "ok" | "error">("idle");
   let streamsError = $state("");
   // Source filters ("Any" = no filter).
-  const NO_FILTERS = { quality: "Any", hdr: "Any", source: "Any", audio: "Any", codec: "Any", size: "Any", lang: "Any" };
+  const NO_FILTERS = { quality: "Any", hdr: "Any", source: "Any", audio: "Any", codec: "Any", size: "Any", lang: "Any", provider: "Any" };
   let f = $state({ ...NO_FILTERS });
   let instantOnly = $state(false);
   let logoFailed = $state(false);
@@ -74,7 +74,7 @@
 
   $effect(() => {
     const sid = streamId;
-    const url = settings.aiostreamsUrl;
+    const url = settings.allSources.map((x) => x.url).join("|");
     void retry;
     streams = [];
     notices = [];
@@ -86,7 +86,7 @@
     }
     streamsState = "loading";
     let cancelled = false;
-    getStreamsWithNotices(url, type, sid)
+    getAllStreams(type, sid)
       .then((r) => {
         if (cancelled) return;
         streams = r.streams;
@@ -139,6 +139,7 @@
     { key: "source", label: "Source", options: optionsFor((x) => x.source, ["REMUX", "BluRay", "WEB-DL", "WEBRip", "HDTV"]) },
     { key: "codec", label: "Codec", options: optionsFor((x) => x.codec, ["HEVC", "AV1", "H.264"]) },
     { key: "size", label: "Size", options: optionsFor((x) => sizeBucket(x.size), ["Under 5 GB", "5–15 GB", "15–40 GB", "Over 40 GB"]) },
+    { key: "provider", label: "Addon", options: optionsFor((x) => x.provider) },
   ] as { key: keyof typeof NO_FILTERS; label: string; options: { value: string; count: number }[] }[]);
 
   // ---- Real audio tracks: read from the files themselves (Instant/cached sources only,
@@ -177,6 +178,7 @@
   });
 
   const anyCached = $derived(streams.some((x) => x.cached));
+  const multiProvider = $derived(new Set(streams.map((x) => x.provider)).size > 1);
   const filtersActive = $derived(instantOnly || Object.values(f).some((v) => v !== "Any"));
 
   const visible = $derived(
@@ -189,6 +191,7 @@
         (f.codec === "Any" || x.codec === f.codec) &&
         (f.size === "Any" || sizeBucket(x.size) === f.size) &&
         (f.lang === "Any" || confidentLangs(x).includes(f.lang)) &&
+        (f.provider === "Any" || x.provider === f.provider) &&
         (!instantOnly || x.cached),
     ),
   );
@@ -370,7 +373,7 @@
           </div>
         {/if}
 
-        {#if !settings.aiostreamsUrl}
+        {#if !settings.allSources.length}
           <a class="notice" href="/settings">
             <strong>Connect AIOStreams</strong>
             <span>Add your AIOStreams manifest URL in Settings to see sources.</span>
@@ -449,7 +452,7 @@
                 in:fly={{ y: 8, duration: 260, delay: Math.min(i, 10) * 18 }} title={s.filename ?? s.raw.description ?? ""}>
                 <span class="badge" class:hi={s.quality === "4K"}>{s.quality}</span>
                 <span class="row-text">
-                  <span class="row-label">{s.label}</span>
+                  <span class="row-label">{s.label}{#if multiProvider}<span class="prov">{s.provider}</span>{/if}</span>
                   <span class="row-meta">{s.meta}</span>
                   {#if langLine(s)}
                     <span class="row-lang">
@@ -887,6 +890,16 @@
     to {
       transform: rotate(360deg);
     }
+  }
+  .prov {
+    margin-left: 8px;
+    padding: 1px 6px;
+    border-radius: 5px;
+    background: rgba(255, 255, 255, 0.1);
+    color: var(--text-2);
+    font-size: 11px;
+    font-weight: 700;
+    vertical-align: 2px;
   }
   .verified {
     margin-left: 6px;

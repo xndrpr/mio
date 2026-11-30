@@ -1,6 +1,6 @@
 import { goto } from "$app/navigation";
 import { settings } from "./settings.svelte";
-import { getStreams, streamIdentity, type Stream } from "./streams";
+import { getAllStreams, streamIdentity, type Stream } from "./streams";
 import type { MediaType } from "./cinemeta";
 
 export interface PlayContext {
@@ -43,12 +43,12 @@ export function playStream(s: Stream, ctx: PlayContext, opts: NavOpts = {}) {
  * Falls back to the title page when nothing is configured or found.
  */
 export async function playBest(ctx: PlayContext, opts: NavOpts = {}): Promise<boolean> {
-  if (!settings.aiostreamsUrl) {
+  if (!settings.allSources.length) {
     goto(`/title/${ctx.type}/${ctx.metaId}`, { replaceState: !!opts.replace });
     return false;
   }
   try {
-    const [best] = await getStreams(settings.aiostreamsUrl, ctx.type, ctx.videoId);
+    const [best] = (await getAllStreams(ctx.type, ctx.videoId)).streams;
     if (best) {
       await playStream(best, ctx, opts);
       return true;
