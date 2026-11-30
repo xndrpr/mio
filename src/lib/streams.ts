@@ -40,12 +40,26 @@ export interface Stream {
   raw: RawStream;
 }
 
-export async function getStreams(manifestUrl: string, type: MediaType, id: string): Promise<Stream[]> {
+/** Streams plus any non-playable entries AIOStreams sent (errors, statistics, notes). */
+export async function getStreamsWithNotices(
+  manifestUrl: string,
+  type: MediaType,
+  id: string,
+): Promise<{ streams: Stream[]; notices: string[] }> {
   const res = await fetch(`${addonBase(manifestUrl)}/stream/${type}/${encodeURIComponent(id)}.json`);
   if (!res.ok) throw new Error(`AIOStreams returned ${res.status}`);
   const { streams = [] } = (await res.json()) as { streams?: RawStream[] };
+  const playable = (s: RawStream) => !!s.url && /^https?:/i.test(s.url);
+  const notices = streams
+    .filter((s) => !playable(s))
+    .map((s) => [s.name, s.title ?? s.description].filter(Boolean).join(" — ").replace(/\s+/g, " ").trim())
+    .filter(Boolean);
   // Keep AIOStreams' own order (it already sorts by the user's rules); only playable URLs.
-  return streams.filter((s) => s.url && /^https?:/i.test(s.url)).map(parseStream).map(applyKnownLanguages);
+  return { streams: streams.filter(playable).map(parseStream).map(applyKnownLanguages), notices };
+}
+
+export async function getStreams(manifestUrl: string, type: MediaType, id: string): Promise<Stream[]> {
+  return (await getStreamsWithNotices(manifestUrl, type, id)).streams;
 }
 
 export async function getManifest(manifestUrl: string): Promise<{ name: string; version?: string; description?: string }> {

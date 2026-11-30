@@ -2,7 +2,7 @@
   import { page } from "$app/state";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { getMeta, episodeLabel, type Meta, type MediaType, type Video } from "$lib/cinemeta";
-  import { getStreams, type Stream, type Quality } from "$lib/streams";
+  import { getStreamsWithNotices, type Stream, type Quality } from "$lib/streams";
   import { settings } from "$lib/settings.svelte";
   import { playStream } from "$lib/play";
   import { library, WATCHED } from "$lib/library.svelte";
@@ -26,6 +26,8 @@
   let episode = $state<Video | null>(null);
 
   let streams = $state<Stream[]>([]);
+  /** Non-playable messages from AIOStreams (e.g. "[❌] Torrentio: …"). */
+  let notices = $state<string[]>([]);
   let streamsState = $state<"idle" | "loading" | "ok" | "error">("idle");
   let streamsError = $state("");
   // Source filters ("Any" = no filter).
@@ -75,6 +77,7 @@
     const url = settings.aiostreamsUrl;
     void retry;
     streams = [];
+    notices = [];
     f = { ...NO_FILTERS };
     instantOnly = false;
     if (!sid || !url) {
@@ -83,10 +86,11 @@
     }
     streamsState = "loading";
     let cancelled = false;
-    getStreams(url, type, sid)
-      .then((s) => {
+    getStreamsWithNotices(url, type, sid)
+      .then((r) => {
         if (cancelled) return;
-        streams = s;
+        streams = r.streams;
+        notices = r.notices;
         streamsState = "ok";
       })
       .catch((e) => {
@@ -358,6 +362,13 @@
           <h2>Sources</h2>
           {#if subtitleLine}<span class="sub">for {subtitleLine}</span>{/if}
         </div>
+
+        {#if notices.length}
+          <div class="notices" role="status">
+            <strong>Messages from AIOStreams</strong>
+            {#each notices.slice(0, 6) as n, i (i)}<span>{n}</span>{/each}
+          </div>
+        {/if}
 
         {#if !settings.aiostreamsUrl}
           <a class="notice" href="/settings">
@@ -830,6 +841,20 @@
   }
   .reset {
     background: transparent;
+  }
+  .notices {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-top: 14px;
+    padding: 14px 18px;
+    border-radius: 14px;
+    background: rgba(255, 159, 10, 0.12);
+    border: 1px solid rgba(255, 159, 10, 0.3);
+    font-size: 14px;
+  }
+  .notices span {
+    color: #ffd59a;
   }
   .checking {
     display: flex;
