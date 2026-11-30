@@ -18,7 +18,7 @@
 <svelte:window onscroll={() => (scrolled = window.scrollY > 8)} />
 
 <header class:overlay class:scrolled data-tauri-drag-region>
-  <a href="/" class="brand" aria-label="Mio home"><Logo size={26} /></a>
+  <a href="/" class="brand" aria-label="Mio home"><Logo height={22} /></a>
   <nav aria-label="Main">
     <Segmented variant="glass" items={links.map((l) => ({ value: l.href, label: l.label, href: l.href }))} value={links.find((l) => isActive(l.href))?.href} />
   </nav>
@@ -40,7 +40,8 @@
     display: flex;
     align-items: center;
     gap: 20px;
-    padding: var(--header-top) 48px 14px var(--header-left); /* clear the traffic lights */
+    height: var(--control);
+    padding: var(--header-top) 40px 12px var(--header-left); /* clear the traffic lights */
     transition:
       padding 0.35s var(--ease-out),
       background 0.35s ease,
@@ -62,6 +63,14 @@
   .brand {
     flex: 1 1 0;
     display: flex;
+    align-items: center;
+    height: var(--control);
+  }
+  .brand :global(img) {
+    transition: opacity 0.2s ease;
+  }
+  .brand:hover :global(img) {
+    opacity: 0.85;
   }
   nav {
     display: flex;

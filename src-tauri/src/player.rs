@@ -14,6 +14,8 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::nowplaying;
 use crate::power::NoSleep;
+use crate::preview::Preview;
+use std::sync::atomic::{AtomicU64, Ordering};
 use crate::video::VideoSurface;
 
 struct Session {
@@ -26,6 +28,12 @@ pub struct PlayerState {
     inner: Mutex<Option<Session>>,
     /// Title/episode shown in the system Now Playing widget.
     now: Arc<Mutex<nowplaying::Info>>,
+    /// URL of the file currently playing (for seek-bar previews).
+    url: Mutex<String>,
+    /// Thumbnail generator for the current URL, created on first hover.
+    preview: Arc<Mutex<Option<Preview>>>,
+    /// Latest preview request; older ones are dropped.
+    preview_gen: Arc<AtomicU64>,
 }
 
 impl PlayerState {
@@ -130,14 +138,17 @@ fn spawn_event_loop(app: AppHandle, mpv: Arc<Mpv>, now: Arc<Mutex<nowplaying::In
                             }
                             last_time = Instant::now();
                         }
-                        if name == "track-list/count" {
+                        // Re-send the track list when the selection changes, so the menu's checkmarks stay right.
+                        if name == "track-list/count" || name == "aid" || name == "sid" {
                             let tracks = mpv
                                 .get_property::<String>("track-list")
                                 .ok()
                                 .and_then(|s| serde_json::from_str(&s).ok())
                                 .unwrap_or(serde_json::Value::Null);
                             emit("track-list", tracks);
-                            continue;
+                            if name == "track-list/count" {
+                                continue;
+                            }
                         }
                         let value = match change {
                             PropertyData::Double(v) => serde_json::json!(v),
@@ -182,7 +193,11 @@ pub async fn player_open(
     start: Option<f64>,
     title: Option<String>,
     subtitle: Option<String>,
+    alang: Option<String>,
 ) -> Result<(), String> {
+    // Preferred audio languages, e.g. "ru,rus" (falls back to English).
+    let alang = alang.filter(|a| !a.is_empty()).map(|a| format!("{a},en,eng")).unwrap_or_else(|| "en,eng".into());
+    *state.url.lock().unwrap() = url.clone();
     {
         let mut now = state.now.lock().unwrap();
         now.title = title.unwrap_or_else(|| "Mio".into());
@@ -193,6 +208,7 @@ pub async fn player_open(
     // Reuse a running instance: just swap the file.
     if let Ok(mpv) = state.mpv() {
         mpv.set_property("start", start_opt).map_err(mpv_err)?;
+        mpv.set_property("alang", alang.clone()).map_err(mpv_err)?;
         return mpv.command("loadfile", &[&url, "replace"]).map_err(mpv_err);
     }
 
@@ -210,7 +226,7 @@ pub async fn player_open(
         init.set_option("demuxer-max-bytes", "400MiB")?;
         init.set_option("demuxer-readahead-secs", 120i64)?;
         init.set_option("slang", "en,eng")?;
-        init.set_option("alang", "en,eng")?;
+        init.set_option("alang", alang.as_str())?;
         init.set_option("sub-font-size", 44i64)?;
         init.set_option("ytdl", "no")?;
         if cfg!(debug_assertions) {
@@ -265,8 +281,40 @@ pub async fn player_set(
     .map_err(mpv_err)
 }
 
+/// RGB0 pixels (320×180) of the frame near `time` in the playing file.
+#[tauri::command]
+pub async fn player_preview(state: State<'_, PlayerState>, time: f64) -> Result<tauri::ipc::Response, String> {
+    let url = state.url.lock().unwrap().clone();
+    if url.is_empty() {
+        return Err("nothing playing".into());
+    }
+    let my = state.preview_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    let (cell, latest) = (state.preview.clone(), state.preview_gen.clone());
+    let px = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<u8>, String> {
+        let mut p = cell.lock().unwrap();
+        if latest.load(Ordering::SeqCst) != my {
+            return Err("stale".into());
+        }
+        if p.as_ref().map_or(true, |p| p.url != url) {
+            *p = None;
+            *p = Some(Preview::open(&url)?);
+        }
+        if latest.load(Ordering::SeqCst) != my {
+            return Err("stale".into());
+        }
+        p.as_mut().unwrap().frame(time, 320, 180, false)
+    })
+    .await
+    .map_err(err)??;
+    Ok(tauri::ipc::Response::new(px))
+}
+
 #[tauri::command]
 pub async fn player_close(app: AppHandle, state: State<'_, PlayerState>) -> Result<(), String> {
+    state.url.lock().unwrap().clear();
+    state.preview_gen.fetch_add(1, Ordering::SeqCst);
+    let cell = state.preview.clone();
+    std::thread::spawn(move || drop(cell.lock().unwrap().take()));
     let Some(Session { mpv, surface }) = state.inner.lock().unwrap().take() else {
         return Ok(());
     };

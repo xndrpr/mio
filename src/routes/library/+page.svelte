@@ -1,5 +1,4 @@
 <script lang="ts">
-  import Nav from "$lib/components/Nav.svelte";
   import Shelf from "$lib/components/Shelf.svelte";
   import PosterCard from "$lib/components/PosterCard.svelte";
   import ContinueCard from "$lib/components/ContinueCard.svelte";
@@ -13,8 +12,6 @@
     library.list.filter((i) => filter === "All" || (filter === "Films" ? i.type === "movie" : i.type === "series")),
   );
 </script>
-
-<Nav />
 
 <main>
   <h1>Library</h1>

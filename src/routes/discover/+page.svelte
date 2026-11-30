@@ -2,7 +2,6 @@
   import { untrack } from "svelte";
   import { page } from "$app/state";
   import { goto } from "$app/navigation";
-  import Nav from "$lib/components/Nav.svelte";
   import PosterCard from "$lib/components/PosterCard.svelte";
   import Segmented from "$lib/components/Segmented.svelte";
   import { getCatalog, type MediaType, type MetaPreview } from "$lib/cinemeta";
@@ -71,8 +70,6 @@
 
   const genreOptions = $derived(sort === "year" ? YEARS : GENRES.map((g) => g.label));
 </script>
-
-<Nav />
 
 <main>
   <h1>Discover</h1>

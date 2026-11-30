@@ -1,7 +1,6 @@
 <script lang="ts">
   import { settings, normalizeManifestUrl } from "$lib/settings.svelte";
-  import { getManifest } from "$lib/streams";
-  import Nav from "$lib/components/Nav.svelte";
+  import { getManifest, LANG_CODES } from "$lib/streams";
 
   let input = $state(settings.aiostreamsUrl);
   let status = $state<{ ok: boolean; text: string } | null>(null);
@@ -35,8 +34,6 @@
   );
 </script>
 
-<Nav />
-
 <main>
 
   <h1>Settings</h1>
@@ -64,6 +61,18 @@
       <p class="status">Saved: {masked}</p>
     {/if}
     <p class="fine">Stored only on this Mac.</p>
+  </section>
+
+  <section class="card">
+    <h2>Playback</h2>
+    <p class="hint">Mio picks this audio track when a file has it, otherwise English.</p>
+    <label for="alang">Preferred audio language</label>
+    <select id="alang" value={settings.audioLanguage} onchange={(e) => (settings.audioLanguage = e.currentTarget.value)}>
+      <option value="">English / original</option>
+      {#each Object.keys(LANG_CODES).filter((l) => l !== "English").sort() as l (l)}
+        <option value={l}>{l}</option>
+      {/each}
+    </select>
   </section>
 </main>
 
@@ -136,6 +145,20 @@
   }
   .status.bad {
     color: #ffb4a8;
+  }
+  .card + .card {
+    margin-top: 20px;
+  }
+  select {
+    height: 44px;
+    min-width: 260px;
+    padding: 0 14px;
+    border-radius: 12px;
+    border: 1px solid var(--line);
+    background: #000;
+    color: var(--text);
+    font: inherit;
+    font-size: 15px;
   }
   .fine {
     margin: 8px 0 0;

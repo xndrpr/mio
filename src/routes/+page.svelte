@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { goto } from "$app/navigation";
-  import Nav from "$lib/components/Nav.svelte";
   import Shelf from "$lib/components/Shelf.svelte";
   import PosterCard from "$lib/components/PosterCard.svelte";
   import ContinueCard from "$lib/components/ContinueCard.svelte";
@@ -56,8 +55,6 @@
 
   let logoFailed = $state<Record<string, boolean>>({});
 </script>
-
-<Nav overlay />
 
 <main>
   <section class="hero" onmouseenter={() => (heroPaused = true)} onmouseleave={() => (heroPaused = false)} aria-label="Featured">

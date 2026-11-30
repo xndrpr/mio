@@ -1,11 +1,17 @@
 <script lang="ts">
   import "../app.css";
   import { page } from "$app/state";
-  import { goto, onNavigate } from "$app/navigation";
+  import { goto } from "$app/navigation";
+  import Nav from "$lib/components/Nav.svelte";
   import { onMount } from "svelte";
   import { appWindow } from "$lib/window.svelte";
 
   let { children } = $props();
+
+  // One nav for the whole app, so its sliding indicator survives navigation.
+  const path = $derived(page.url.pathname);
+  const showNav = $derived(!path.startsWith("/play"));
+  const overlayNav = $derived(path === "/" || path.startsWith("/title/"));
   onMount(() => {
     appWindow.init();
     if (!("__TAURI_INTERNALS__" in window)) return;
@@ -45,20 +51,6 @@
     return () => unlisten.forEach((u) => u());
   });
 
-  // Smooth page-to-page transitions. The player is excluded: it's see-through to the
-  // native video view, and a snapshot crossfade would flash.
-  onNavigate((nav) => {
-    const from = nav.from?.url.pathname ?? "";
-    const to = nav.to?.url.pathname ?? "";
-    if (!document.startViewTransition || from === to || from.startsWith("/play") || to.startsWith("/play")) return;
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    return new Promise((resolve) => {
-      document.startViewTransition(async () => {
-        resolve();
-        await nav.complete;
-      });
-    });
-  });
 
   function onKey(e: KeyboardEvent) {
     if (page.url.pathname.startsWith("/play")) return; // the player has its own keys
@@ -95,4 +87,11 @@
   }}
 />
 
-{@render children()}
+{#if showNav}
+  <Nav overlay={overlayNav} />
+{/if}
+{#key path}
+  <div class="route" class:still={path.startsWith("/play")}>
+    {@render children()}
+  </div>
+{/key}

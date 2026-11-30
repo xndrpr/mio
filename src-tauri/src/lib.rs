@@ -1,7 +1,9 @@
+mod chrome;
 mod menu;
 mod nowplaying;
 mod player;
 mod power;
+mod preview;
 mod video;
 
 use tauri::{Emitter, Manager};
@@ -83,10 +85,12 @@ pub fn run() {
             _ => {}
         })
         .invoke_handler(tauri::generate_handler![
+            chrome::window_chrome,
             player::player_open,
             player::player_command,
             player::player_set,
             player::player_close,
+            player::player_preview,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Mio");

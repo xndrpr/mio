@@ -8,6 +8,8 @@
   import { library, WATCHED } from "$lib/library.svelte";
   import { formatTime } from "$lib/player.svelte";
   import Segmented from "$lib/components/Segmented.svelte";
+  import FilterMenu from "$lib/components/FilterMenu.svelte";
+  import { personPhoto } from "$lib/people";
   import { fade } from "$lib/fade";
   import { flip } from "svelte/animate";
   import { fly } from "svelte/transition";
@@ -23,8 +25,10 @@
   let streams = $state<Stream[]>([]);
   let streamsState = $state<"idle" | "loading" | "ok" | "error">("idle");
   let streamsError = $state("");
-  let filter = $state<"All" | Quality>("All");
-  let langFilter = $state("All");
+  // Source filters ("Any" = no filter).
+  const NO_FILTERS = { quality: "Any", hdr: "Any", source: "Any", audio: "Any", codec: "Any", size: "Any", lang: "Any" };
+  let f = $state({ ...NO_FILTERS });
+  let instantOnly = $state(false);
   let logoFailed = $state(false);
   let retry = $state(0);
 
@@ -68,8 +72,8 @@
     const url = settings.aiostreamsUrl;
     void retry;
     streams = [];
-    filter = "All";
-    langFilter = "All";
+    f = { ...NO_FILTERS };
+    instantOnly = false;
     if (!sid || !url) {
       streamsState = "idle";
       return;
@@ -90,22 +94,59 @@
     return () => (cancelled = true);
   });
 
-  const qualities = $derived(
-    (["4K", "1080p", "720p", "SD"] as Quality[]).filter((q) => streams.some((s) => s.quality === q)),
-  );
-  // Languages across all sources, most common first.
-  const languages = $derived.by(() => {
+  const sizeBucket = (b?: number) =>
+    !b ? "" : b < 5e9 ? "Under 5 GB" : b < 15e9 ? "5–15 GB" : b < 40e9 ? "15–40 GB" : "Over 40 GB";
+
+  /** Options for one dimension, with counts, in a sensible order. */
+  function optionsFor(get: (s: Stream) => string | string[], order: string[] = []) {
     const count = new Map<string, number>();
-    for (const s of streams) for (const l of s.languages) count.set(l, (count.get(l) ?? 0) + 1);
-    return [...count.entries()].sort((a, b) => b[1] - a[1]).map(([l]) => l);
-  });
+    for (const st of streams) {
+      const v = get(st);
+      for (const x of Array.isArray(v) ? v : [v]) if (x && x !== "Other" && x !== "?") count.set(x, (count.get(x) ?? 0) + 1);
+    }
+    const rank = (x: string) => (order.includes(x) ? order.indexOf(x) : 100);
+    return [...count.entries()]
+      .sort((a, b) => rank(a[0]) - rank(b[0]) || b[1] - a[1])
+      .map(([value, n]) => ({ value, count: n }));
+  }
+
+  // Only confident language info participates in the language filter.
+  const confidentLangs = (st: Stream) => (st.languagesUncertain ? [] : st.languages);
+
+  const filterDefs = $derived([
+    { key: "quality", label: "Quality", options: optionsFor((x) => x.quality, ["4K", "1080p", "720p", "SD"]) },
+    { key: "hdr", label: "HDR", options: optionsFor((x) => x.hdrType, ["Dolby Vision", "HDR10+", "HDR10", "HDR", "SDR"]) },
+    { key: "lang", label: "Language", options: optionsFor(confidentLangs) },
+    { key: "audio", label: "Audio", options: optionsFor((x) => x.audioFormat, ["Atmos", "TrueHD", "DTS-HD MA", "DTS-X", "DTS", "DD+", "DD", "AAC", "FLAC"]) },
+    { key: "source", label: "Source", options: optionsFor((x) => x.source, ["REMUX", "BluRay", "WEB-DL", "WEBRip", "HDTV"]) },
+    { key: "codec", label: "Codec", options: optionsFor((x) => x.codec, ["HEVC", "AV1", "H.264"]) },
+    { key: "size", label: "Size", options: optionsFor((x) => sizeBucket(x.size), ["Under 5 GB", "5–15 GB", "15–40 GB", "Over 40 GB"]) },
+  ] as { key: keyof typeof NO_FILTERS; label: string; options: { value: string; count: number }[] }[]);
+
+  const anyCached = $derived(streams.some((x) => x.cached));
+  const filtersActive = $derived(instantOnly || Object.values(f).some((v) => v !== "Any"));
+
   const visible = $derived(
     streams.filter(
-      (s) => (filter === "All" || s.quality === filter) && (langFilter === "All" || s.languages.includes(langFilter)),
+      (x) =>
+        (f.quality === "Any" || x.quality === f.quality) &&
+        (f.hdr === "Any" || x.hdrType === f.hdr) &&
+        (f.source === "Any" || x.source === f.source) &&
+        (f.audio === "Any" || x.audioFormat === f.audio) &&
+        (f.codec === "Any" || x.codec === f.codec) &&
+        (f.size === "Any" || sizeBucket(x.size) === f.size) &&
+        (f.lang === "Any" || confidentLangs(x).includes(f.lang)) &&
+        (!instantOnly || x.cached),
     ),
   );
-  const langLine = (s: Stream) =>
-    s.languages.length ? s.languages.join(", ") : s.multiAudio ? "Multi audio" : "";
+
+  /** Short audio-language summary for a source row. */
+  const langLine = (x: Stream) => {
+    if (x.languagesUncertain) return `Multi · ${x.languages.length} languages listed`;
+    if (!x.languages.length) return x.multiAudio ? "Multi audio" : "";
+    const shown = x.languages.slice(0, 4).join(", ");
+    return x.languages.length > 4 ? `${shown} +${x.languages.length - 4}` : shown;
+  };
   const best = $derived(streams[0] ?? null);
 
   const subtitleLine = $derived(
@@ -123,8 +164,17 @@
       name: meta.name,
       subtitle: subtitleLine || undefined,
       start: resumeAt,
+      lang: f.lang !== "Any" ? f.lang : undefined,
     });
   }
+
+  // Cast portraits (Wikipedia), loaded after the page is up.
+  let photos = $state<Record<string, string>>({});
+  $effect(() => {
+    const cast = meta?.cast?.slice(0, 8) ?? [];
+    photos = {};
+    for (const name of cast) personPhoto(name).then((url) => url && (photos = { ...photos, [name]: url }));
+  });
 
   const inList = $derived(library.has(id));
   function toggleList() {
@@ -175,11 +225,10 @@
     <div class="shade-left"></div>
     <div class="shade-bottom"></div>
 
-    <header data-tauri-drag-region>
-      <button class="icon-btn glass" aria-label="Back" onclick={() => history.back()}>
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
-      </button>
-    </header>
+    <!-- Back sits directly under the traffic lights, centered on the middle one. -->
+    <button class="back glass" aria-label="Back" onclick={() => history.back()}>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
+    </button>
 
     {#if meta}
       <div class="hero-body">
@@ -288,27 +337,20 @@
             </span>
           </button>
 
-          {#if qualities.length > 1 || languages.length > 1}
+          {#if streams.length > 1}
             <div class="filters">
-              {#if qualities.length > 1}
-                <div class="filter-row">
-                  <span class="filter-k">Quality</span>
-                  <Segmented
-                    variant="chips" size="sm" label="Quality" value={filter}
-                    items={(["All", ...qualities] as (typeof filter)[]).map((f) => ({ value: f, label: f }))}
-                    onchange={(v) => (filter = v)}
-                  />
-                </div>
+              {#each filterDefs as d (d.key)}
+                {#if d.options.length > 1 || f[d.key] !== "Any"}
+                  <FilterMenu label={d.label} value={f[d.key]} options={d.options} onchange={(v) => (f[d.key] = v)} />
+                {/if}
+              {/each}
+              {#if anyCached}
+                <button class="toggle" class:on={instantOnly} aria-pressed={instantOnly} onclick={() => (instantOnly = !instantOnly)}>
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z" /></svg>Instant
+                </button>
               {/if}
-              {#if languages.length > 1}
-                <div class="filter-row">
-                  <span class="filter-k">Audio</span>
-                  <Segmented
-                    variant="chips" size="sm" label="Audio language" value={langFilter}
-                    items={["All", ...languages].map((l) => ({ value: l, label: l }))}
-                    onchange={(v) => (langFilter = v)}
-                  />
-                </div>
+              {#if filtersActive}
+                <button class="reset" onclick={() => { f = { ...NO_FILTERS }; instantOnly = false; }}>Reset</button>
               {/if}
             </div>
           {/if}
@@ -328,6 +370,7 @@
                     <span class="row-lang">
                       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z" /><path d="M15.5 8.5a5 5 0 0 1 0 7" /></svg>
                       {langLine(s)}
+                      {#if s.languagesVerified}<span class="verified" title="Checked from the file's audio tracks">✓ verified</span>{/if}
                     </span>
                   {/if}
                 </span>
@@ -356,7 +399,10 @@
           <div class="cast">
             {#each meta.cast.slice(0, 8) as c (c)}
               <div class="person">
-                <span class="avatar" aria-hidden="true">{c.split(" ").map((p) => p[0]).slice(0, 2).join("")}</span>
+                <span class="avatar" aria-hidden="true">
+                  <span class="initials">{c.split(" ").map((p) => p[0]).slice(0, 2).join("")}</span>
+                  {#if photos[c]}<img src={photos[c]} alt="" use:fade />{/if}
+                </span>
                 <span>{c}</span>
               </div>
             {/each}
@@ -404,19 +450,42 @@
     height: 320px;
     background: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.75) 60%, #000 100%);
   }
-  header {
-    position: relative;
-    z-index: 2;
+  .back {
+    position: fixed;
+    z-index: 30;
+    --size: 32px;
+    left: calc((var(--lights-left) + var(--lights-right)) / 2 - var(--size) / 2);
+    top: calc(var(--lights-cy) + 20px);
+    width: var(--size);
+    height: var(--size);
+    padding: 0;
+    border-radius: 50%;
     display: flex;
-    padding: var(--header-top) 48px 0 var(--header-left);
-    transition: padding 0.35s var(--ease-out);
+    align-items: center;
+    justify-content: center;
+    color: var(--text);
+    transition:
+      transform 0.15s ease,
+      background 0.2s ease,
+      left 0.35s var(--ease-out),
+      top 0.35s var(--ease-out);
+  }
+  .back:hover {
+    background: rgba(120, 120, 128, 0.5);
+  }
+  .back:active {
+    transform: scale(0.92);
+  }
+  :global(html.fullscreen) .back {
+    left: 32px;
+    top: calc(var(--header-top) + var(--control) + 16px);
   }
   .hero-body {
     animation: rise-in 0.7s var(--ease-out) both;
     position: relative;
     z-index: 2;
     max-width: 640px;
-    padding: 150px 48px 110px;
+    padding: 170px 48px 110px;
   }
   .eyebrow {
     font-size: 15px;
@@ -652,21 +721,47 @@
   }
   .filters {
     display: flex;
-    flex-direction: column;
-    gap: 10px;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
     margin-top: 20px;
   }
-  .filter-row {
-    display: flex;
+  .toggle,
+  .reset {
+    display: inline-flex;
     align-items: center;
-    gap: 12px;
-    min-width: 0;
-  }
-  .filter-k {
-    flex: 0 0 56px;
-    font-size: 13px;
-    font-weight: 600;
+    gap: 6px;
+    height: 34px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 999px;
+    background: rgba(120, 120, 128, 0.16);
     color: var(--text-2);
+    font-size: 14px;
+    font-weight: 600;
+    transition: background 0.2s ease, color 0.2s ease, transform 0.15s ease;
+  }
+  .toggle:hover,
+  .reset:hover {
+    background: rgba(120, 120, 128, 0.3);
+    color: var(--text);
+  }
+  .toggle.on {
+    background: var(--text);
+    color: #000;
+  }
+  .toggle:active,
+  .reset:active {
+    transform: scale(0.96);
+  }
+  .reset {
+    background: transparent;
+  }
+  .verified {
+    margin-left: 6px;
+    color: #9fe3b0;
+    font-size: 12px;
+    font-weight: 600;
   }
   .row-lang {
     display: flex;
@@ -804,6 +899,14 @@
     margin: 2px 0 0;
     font-weight: 500;
   }
+  .avatar img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center 20%;
+  }
   h3 {
     margin: 28px 0 0;
     font-size: 17px;
@@ -826,6 +929,8 @@
     font-weight: 500;
   }
   .avatar {
+    position: relative;
+    overflow: hidden;
     width: 64px;
     height: 64px;
     border-radius: 32px;

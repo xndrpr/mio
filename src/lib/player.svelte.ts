@@ -32,7 +32,7 @@ class Player {
 
   #unlisten: UnlistenFn | null = null;
 
-  async open(url: string, start?: number, meta: { title?: string; subtitle?: string } = {}) {
+  async open(url: string, start?: number, meta: { title?: string; subtitle?: string; alang?: string } = {}) {
     this.reset();
     if (!this.#unlisten) {
       this.#unlisten = await listen<{ name: string; value: unknown }>("mpv", (e) =>
@@ -45,6 +45,7 @@ class Player {
         start: start && start > 5 ? start : null,
         title: meta.title ?? null,
         subtitle: meta.subtitle ?? null,
+        alang: meta.alang ?? null,
       });
     } catch (e) {
       this.error = String(e);
@@ -70,8 +71,11 @@ class Player {
   seekTo = (s: number) => this.command("seek", Math.max(0, s), "absolute+keyframes");
   setVolume = (v: number) => this.set("volume", Math.round(Math.min(100, Math.max(0, v))));
   toggleMute = () => this.set("mute", !this.muted);
-  selectTrack = (type: "audio" | "sub", id: number | "no") =>
-    this.set(type === "audio" ? "aid" : "sid", String(id));
+  selectTrack = (type: "audio" | "sub", id: number | "no") => {
+    // Optimistic: show the checkmark immediately; mpv confirms via a fresh track list.
+    this.tracks = this.tracks.map((t) => (t.type === type ? { ...t, selected: t.id === id } : t));
+    return this.set(type === "audio" ? "aid" : "sid", String(id));
+  };
 
   get audioTracks() {
     return this.tracks.filter((t) => t.type === "audio");
@@ -156,9 +160,14 @@ const LANGS: Record<string, string> = {
 
 export function trackLabel(t: Track) {
   const lang = t.lang ? (LANGS[t.lang.toLowerCase()] ?? t.lang.toUpperCase()) : "";
-  const title = t.title && t.title !== lang ? t.title : "";
+  const name = t.title && t.title !== lang ? t.title : "";
   const ch = t["demux-channel-count"] ?? t["audio-channels"];
-  const chLabel = t.type === "audio" && ch ? (ch >= 6 ? `${ch - 1}.1` : ch === 2 ? "Stereo" : `${ch}ch`) : "";
-  const main = [lang, title].filter(Boolean).join(" · ") || `Track ${t.id}`;
-  return { main, detail: [chLabel, t.forced ? "Forced" : "", t.codec?.toUpperCase()].filter(Boolean).join(" · ") };
+  const chLabel = t.type === "audio" && ch ? (ch >= 6 ? `${ch - 1}.1` : ch === 2 ? "Stereo" : ch === 1 ? "Mono" : `${ch}ch`) : "";
+  const codec = t.codec ? t.codec.toUpperCase().replace("EAC3", "DD+").replace(/^AC3$/, "DD").replace("TRUEHD", "TrueHD").replace("SUBRIP", "SRT").replace("HDMV_PGS_SUBTITLE", "PGS").replace("ASS", "ASS") : "";
+  return {
+    lang: lang || (name ? "" : `Track ${t.id}`),
+    name,
+    main: [lang, name].filter(Boolean).join(" · ") || `Track ${t.id}`,
+    detail: [chLabel, t.forced ? "Forced" : "", t.external ? "External" : "", codec].filter(Boolean).join(" · "),
+  };
 }

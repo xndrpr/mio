@@ -4,13 +4,15 @@ const KEY = "mio:settings";
 
 interface SettingsData {
   aiostreamsUrl: string;
+  /** Preferred audio language (display name), "" = original / English. */
+  audioLanguage: string;
 }
 
 function load(): SettingsData {
   try {
-    return { aiostreamsUrl: "", ...JSON.parse(localStorage.getItem(KEY) ?? "{}") };
+    return { aiostreamsUrl: "", audioLanguage: "", ...JSON.parse(localStorage.getItem(KEY) ?? "{}") };
   } catch {
-    return { aiostreamsUrl: "" };
+    return { aiostreamsUrl: "", audioLanguage: "" };
   }
 }
 
@@ -22,6 +24,14 @@ class Settings {
   }
   set aiostreamsUrl(v: string) {
     this.#data.aiostreamsUrl = normalizeManifestUrl(v);
+    localStorage.setItem(KEY, JSON.stringify(this.#data));
+  }
+
+  get audioLanguage() {
+    return this.#data.audioLanguage;
+  }
+  set audioLanguage(v: string) {
+    this.#data.audioLanguage = v;
     localStorage.setItem(KEY, JSON.stringify(this.#data));
   }
 }

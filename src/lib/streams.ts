@@ -13,6 +13,7 @@ export interface RawStream {
 }
 
 export type Quality = "4K" | "1080p" | "720p" | "SD" | "?";
+export type HdrType = "Dolby Vision" | "HDR10+" | "HDR10" | "HDR" | "SDR";
 
 export interface Stream {
   key: string;
@@ -22,11 +23,19 @@ export interface Stream {
   meta: string; // "9.4 GB · Atmos · HEVC"
   size?: number;
   hdr: boolean;
+  hdrType: HdrType;
+  source: string; // REMUX, BluRay, WEB-DL, WEBRip, HDTV, …, or "Other"
+  codec: string; // HEVC, AV1, H.264 or "Other"
+  audioFormat: string; // Atmos, TrueHD, DTS-HD MA, DTS, DD+, DD, AAC, FLAC or "Other"
   cached: boolean;
   /** Audio languages found in the stream description/filename, e.g. ["English", "Italian"]. */
   languages: string[];
   /** Release says multi / dual audio without (or besides) naming languages. */
   multiAudio: boolean;
+  /** Languages couldn't be pinned to audio (e.g. a long list that likely includes subtitles). */
+  languagesUncertain: boolean;
+  /** Languages confirmed from the file's real audio tracks (after playing it once). */
+  languagesVerified: boolean;
   filename?: string;
   raw: RawStream;
 }
@@ -36,7 +45,7 @@ export async function getStreams(manifestUrl: string, type: MediaType, id: strin
   if (!res.ok) throw new Error(`AIOStreams returned ${res.status}`);
   const { streams = [] } = (await res.json()) as { streams?: RawStream[] };
   // Keep AIOStreams' own order (it already sorts by the user's rules); only playable URLs.
-  return streams.filter((s) => s.url && /^https?:/i.test(s.url)).map(parseStream);
+  return streams.filter((s) => s.url && /^https?:/i.test(s.url)).map(parseStream).map(applyKnownLanguages);
 }
 
 export async function getManifest(manifestUrl: string): Promise<{ name: string; version?: string; description?: string }> {
@@ -51,11 +60,12 @@ const RE = {
   q720: /\b720p\b/i,
   qsd: /\b(480p|576p|360p|sd)\b/i,
   dv: /\b(dolby ?vision|dovi|dv)\b/i,
+  hdr10only: /\bhdr10\b(?!\+|plus)/i,
   hdr10p: /\bhdr10(\+|plus)\b/i,
   hdr: /\bhdr(10)?\b/i,
   source: /\b(remux|blu-?ray|bdrip|web-?dl|webrip|web|hdtv|dvdrip|cam|ts)\b/i,
   codec: /\b(hevc|x265|h\.?265|av1|x264|h\.?264|avc)\b/i,
-  audio: /\b(atmos|truehd|dts-?hd(?: ma)?|dts-?x|dts|ddp ?5\.1|dd\+|eac3|ac3|aac|flac)\b/i,
+  audio: /\b(atmos|truehd|dts-?hd(?:[ .]?ma)?|dts-?x|dts|ddp ?5\.1|ddp|dd\+|eac3|ac3|aac|flac)\b/i,
   channels: /\b(7\.1|5\.1|2\.0)\b/,
   size: /(\d+(?:[.,]\d+)?)\s*(TB|GB|MB)\b/i,
   cached: /⚡|\+\]|\[(?:TB|RD|AD|PM|DL|ED)\+|\bcached\b|instant/i,
@@ -84,15 +94,18 @@ function parseStream(s: RawStream, i: number): Stream {
 
   const dv = RE.dv.test(text);
   const hdrTag = RE.hdr10p.test(text) ? "HDR10+" : RE.hdr.test(text) ? "HDR" : "";
-  const source = text.match(RE.source)?.[1];
+  const source = /\bremux\b/i.test(text) ? "remux" : text.match(RE.source)?.[1];
   const codec = text.match(RE.codec)?.[1];
-  const audio = text.match(RE.audio)?.[1];
+  const audio = /\batmos\b/i.test(text) ? "atmos" : text.match(RE.audio)?.[1];
   const channels = text.match(RE.channels)?.[1];
 
-  const label = [qualityName(quality), dv ? "Dolby Vision" : hdrTag, source && normSource(source)]
+  const hdrType: HdrType = dv ? "Dolby Vision" : hdrTag === "HDR10+" ? "HDR10+" : RE.hdr10only.test(text) ? "HDR10" : hdrTag ? "HDR" : "SDR";
+  const audioFormat = audio ? normAudio(audio).replace(/^DTS-HD(?: MA)?$/, "DTS-HD MA") : "Other";
+  // Row labels use exactly the same names as the filters.
+  const label = [qualityName(quality), hdrType !== "SDR" ? hdrType : "", source && normSource(source)]
     .filter(Boolean)
     .join(" · ");
-  const meta = [size ? formatSize(size) : "", audio && normAudio(audio), channels, codec && normCodec(codec)]
+  const meta = [size ? formatSize(size) : "", audioFormat !== "Other" ? audioFormat : "", channels, codec && normCodec(codec)]
     .filter(Boolean)
     .join(" · ");
 
@@ -104,8 +117,13 @@ function parseStream(s: RawStream, i: number): Stream {
     meta: meta || firstLine(s.name || ""),
     size,
     hdr: dv || !!hdrTag,
+    hdrType,
+    source: source ? normSource(source) : "Other",
+    codec: codec ? normCodec(codec) : "Other",
+    audioFormat,
     cached: RE.cached.test(s.name ?? "") || RE.cached.test(text),
     ...parseLanguages(text),
+    languagesVerified: false,
     filename: s.behaviorHints?.filename,
     raw: s,
   };
@@ -135,8 +153,11 @@ function normAudio(a: string) {
   const l = a.toLowerCase();
   if (l === "atmos") return "Atmos";
   if (l.startsWith("truehd")) return "TrueHD";
-  if (l.startsWith("dts")) return a.toUpperCase().replace(/ MA$/, "-MA");
+  if (l.startsWith("dts-hd") || l.startsWith("dtshd")) return "DTS-HD MA";
+  if (l.replace("-", "") === "dtsx") return "DTS-X";
+  if (l.startsWith("dts")) return "DTS";
   if (l.startsWith("ddp") || l === "dd+" || l === "eac3") return "DD+";
+  if (l === "ac3") return "DD";
   return a.toUpperCase();
 }
 
@@ -186,10 +207,12 @@ const WORD_RE = new RegExp(`\\b(${LANG_WORDS.join("|")})\\b`, "gi");
 const TAG_RE = new RegExp(`(?:^|[\\s.\\-_\\[\\](|/•,])(${Object.keys(TAG_LANG).join("|")})(?=$|[\\s.\\-_\\[\\]()|/•,])`, "g");
 const MULTI_RE = /\b(multi(?:-?audio)?|dual[\s.-]?audio|dual)\b/i;
 
-export function parseLanguages(text: string): { languages: string[]; multiAudio: boolean } {
+const SUB_LINE = /(💬|📝|🔤|🔠|\bsubs?\b|subtitles?|\bcc\b|subbed|\bsdh\b)/i;
+const AUDIO_LINE = /(🗣|🔊|🎙|🎧|🌐|🌎|🌍|🌏|\baudio\b|\bdub(bed)?\b|\blang)/i;
+
+function languagesIn(text: string): string[] {
   const found: string[] = [];
   const add = (l?: string) => l && !found.includes(l) && found.push(l);
-
   for (const flag of text.match(FLAG_RE) ?? []) {
     const code = [...flag].map((c) => String.fromCharCode(c.codePointAt(0)! - 0x1f1e6 + 65)).join("");
     add(FLAG_LANG[code]);
@@ -203,6 +226,83 @@ export function parseLanguages(text: string): { languages: string[]; multiAudio:
     add(WORD_ALIAS[w] ?? w);
   }
   for (const m of text.matchAll(TAG_RE)) add(TAG_LANG[m[1]]);
+  return found;
+}
 
-  return { languages: found, multiAudio: MULTI_RE.test(text) || found.length > 1 };
+/**
+ * Audio languages from a stream's description/filename.
+ * Lines that describe subtitles are ignored; if some lines are explicitly about audio/dubs,
+ * only those (plus release-name tags) count. Very long lists without an explicit audio
+ * marker are almost always subtitle lists, so they're reported as uncertain.
+ */
+export function parseLanguages(text: string): { languages: string[]; multiAudio: boolean; languagesUncertain: boolean } {
+  const lines = text.split(/\n|\r/).filter((l) => !SUB_LINE.test(l));
+  const audioLines = lines.filter((l) => AUDIO_LINE.test(l) && languagesIn(l).length);
+  const pool = audioLines.length ? audioLines : lines;
+  const languages: string[] = [];
+  for (const l of pool) for (const lang of languagesIn(l)) if (!languages.includes(lang)) languages.push(lang);
+  // Release-name tags (ITA.ENG) are reliable audio markers wherever they appear.
+  for (const l of lines) for (const m of l.matchAll(TAG_RE)) {
+    const lang = TAG_LANG[m[1]];
+    if (lang && !languages.includes(lang)) languages.push(lang);
+  }
+  const uncertain = !audioLines.length && languages.length > 6;
+  return { languages, multiAudio: MULTI_RE.test(text) || languages.length > 1, languagesUncertain: uncertain };
+}
+
+// ---- Languages learned from real playback ----
+
+const KNOWN_KEY = "mio:audio-langs";
+
+/** Stable identity for a release across sessions (debrid URLs change, filenames don't). */
+export function streamIdentity(s: Pick<Stream, "filename" | "url" | "size">) {
+  return s.filename ? `${s.filename}|${s.size ?? ""}` : s.url.split("?")[0];
+}
+
+function readKnown(): Record<string, string[]> {
+  try {
+    return JSON.parse(localStorage.getItem(KNOWN_KEY) ?? "{}");
+  } catch {
+    return {};
+  }
+}
+
+export function rememberAudioLanguages(identity: string, languages: string[]) {
+  if (!identity || !languages.length) return;
+  const known = readKnown();
+  known[identity] = languages;
+  const keys = Object.keys(known);
+  if (keys.length > 500) delete known[keys[0]];
+  try {
+    localStorage.setItem(KNOWN_KEY, JSON.stringify(known));
+  } catch {
+    /* storage full — not important */
+  }
+}
+
+function applyKnownLanguages(s: Stream): Stream {
+  const known = readKnown()[streamIdentity(s)];
+  if (!known?.length) return s;
+  return { ...s, languages: known, multiAudio: known.length > 1, languagesUncertain: false, languagesVerified: true };
+}
+
+/** ISO 639 codes mpv understands for `alang`, by display name. */
+export const LANG_CODES: Record<string, string> = {
+  English: "en,eng", Russian: "ru,rus", Ukrainian: "uk,ukr", Italian: "it,ita", French: "fr,fre,fra",
+  German: "de,ger,deu", Spanish: "es,spa", Latino: "es,spa", Portuguese: "pt,por", Polish: "pl,pol",
+  Dutch: "nl,dut,nld", Turkish: "tr,tur", Japanese: "ja,jpn", Korean: "ko,kor", Chinese: "zh,chi,zho",
+  Hindi: "hi,hin", Arabic: "ar,ara", Czech: "cs,cze,ces", Hungarian: "hu,hun", Romanian: "ro,rum,ron",
+  Greek: "el,gre,ell", Swedish: "sv,swe", Norwegian: "no,nor,nob", Danish: "da,dan", Finnish: "fi,fin",
+  Hebrew: "he,heb", Thai: "th,tha", Vietnamese: "vi,vie", Bulgarian: "bg,bul", Croatian: "hr,hrv",
+  Serbian: "sr,srp", Slovak: "sk,slo,slk", Slovenian: "sl,slv", Indonesian: "id,ind", Malay: "ms,may,msa",
+  Tamil: "ta,tam", Telugu: "te,tel", Persian: "fa,per,fas", Lithuanian: "lt,lit", Latvian: "lv,lav",
+  Estonian: "et,est",
+};
+
+/** Display name for an ISO 639 code from mpv's track list. */
+export function languageName(code?: string) {
+  if (!code) return "";
+  const c = code.toLowerCase();
+  for (const [name, codes] of Object.entries(LANG_CODES)) if (codes.split(",").includes(c)) return name === "Latino" ? "Spanish" : name;
+  return code.toUpperCase();
 }

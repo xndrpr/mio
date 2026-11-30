@@ -100,7 +100,9 @@
     isolation: isolate;
   }
   .seg.glass {
-    padding: 5px;
+    box-sizing: border-box;
+    height: var(--control);
+    padding: 3px;
     border-radius: 999px;
     background: var(--glass);
     border: 1px solid var(--line);
@@ -160,6 +162,10 @@
       color 0.25s ease,
       background 0.2s ease,
       transform 0.15s ease;
+  }
+  .glass .item {
+    height: 32px !important;
+    padding: 0 18px !important;
   }
   .md .item {
     height: 38px;

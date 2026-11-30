@@ -4,9 +4,11 @@
   import { goto } from "$app/navigation";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { player, formatTime, trackLabel } from "$lib/player.svelte";
+  import { invoke } from "@tauri-apps/api/core";
   import { library, nextEpisode, WATCHED } from "$lib/library.svelte";
   import { playBest } from "$lib/play";
   import type { MediaType } from "$lib/cinemeta";
+  import { LANG_CODES, languageName, rememberAudioLanguages } from "$lib/streams";
   import { fade, fly, scale } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
 
@@ -17,6 +19,15 @@
   const mediaType = $derived((params.get("type") as MediaType) || "movie");
   const metaId = $derived(params.get("meta") ?? "");
   const videoId = $derived(params.get("video") ?? "");
+  const rid = $derived(params.get("rid") ?? "");
+  const lang = $derived(params.get("lang") ?? "");
+
+  // Once the real tracks are known, remember this release's audio languages for the sources list.
+  $effect(() => {
+    const id = rid;
+    const langs = [...new Set(player.audioTracks.map((t) => languageName(t.lang)).filter(Boolean))];
+    if (id && langs.length) untrack(() => rememberAudioLanguages(id, langs));
+  });
 
   // (Re)open whenever the stream URL changes — e.g. "next episode" swaps it in place.
   $effect(() => {
@@ -25,9 +36,58 @@
     untrack(() => {
       next = null;
       nextDismissed = false;
-      if (u) player.open(u, t, { title, subtitle });
+      if (u) player.open(u, t, { title, subtitle, alang: LANG_CODES[lang] });
     });
   });
+
+  /** Scroll each column so its selected track is visible when the menu opens. */
+  function revealSelected(node: HTMLElement) {
+    requestAnimationFrame(() =>
+      node.querySelectorAll<HTMLElement>(".menu-row.on").forEach((el) => el.scrollIntoView({ block: "center" })),
+    );
+  }
+
+  // ---- seek-bar previews ----
+  const THUMB_STEP = 5; // seconds per cached thumbnail
+  let thumbCanvas = $state<HTMLCanvasElement>();
+  let thumbReady = $state(false);
+  let thumbCache = new Map<number, ImageData>();
+  let wantedThumb = -1;
+  let thumbTimer: ReturnType<typeof setTimeout>;
+
+  $effect(() => {
+    void url;
+    thumbCache = new Map();
+    thumbReady = false;
+  });
+  $effect(() => {
+    if (scrub === null || !player.duration || !player.loaded) return;
+    const key = Math.round((scrub * player.duration) / THUMB_STEP);
+    untrack(() => requestThumb(key));
+  });
+
+  function drawThumb(img: ImageData) {
+    thumbCanvas?.getContext("2d")?.putImageData(img, 0, 0);
+    thumbReady = true;
+  }
+  function requestThumb(key: number) {
+    wantedThumb = key;
+    const hit = thumbCache.get(key);
+    if (hit) return drawThumb(hit);
+    clearTimeout(thumbTimer);
+    thumbTimer = setTimeout(async () => {
+      try {
+        const buf = await invoke<ArrayBuffer>("player_preview", { time: key * THUMB_STEP });
+        const px = new Uint8ClampedArray(buf);
+        for (let i = 3; i < px.length; i += 4) px[i] = 255; // rgb0 → opaque
+        const img = new ImageData(px, 320, 180);
+        thumbCache.set(key, img);
+        if (wantedThumb === key) drawThumb(img);
+      } catch {
+        /* stale request or stream can't be sampled: keep the last frame */
+      }
+    }, 120);
+  }
 
   // ---- progress ----
   function saveProgress() {
@@ -264,27 +324,43 @@
     </div>
 
     {#if menuOpen}
-      <div class="menu" role="dialog" aria-label="Audio and subtitles" transition:scale={{ start: 0.92, duration: 220, easing: cubicOut }}>
-        <div class="menu-h">Subtitles</div>
-        <button class="menu-row" class:on={!player.subTracks.some((t) => t.selected)} onclick={() => player.selectTrack("sub", "no")}>
-          <span class="check">{player.subTracks.some((t) => t.selected) ? "" : "✓"}</span><span class="grow">Off</span>
-        </button>
-        {#each player.subTracks as t (t.id)}
-          {@const l = trackLabel(t)}
-          <button class="menu-row" class:on={t.selected} onclick={() => player.selectTrack("sub", t.id)}>
-            <span class="check">{t.selected ? "✓" : ""}</span><span class="grow">{l.main}</span><span class="dim">{l.detail}</span>
-          </button>
-        {/each}
-        {#if player.audioTracks.length}
-          <div class="sep"></div>
-          <div class="menu-h">Audio</div>
-          {#each player.audioTracks as t (t.id)}
-            {@const l = trackLabel(t)}
-            <button class="menu-row" class:on={t.selected} onclick={() => player.selectTrack("audio", t.id)}>
-              <span class="check">{t.selected ? "✓" : ""}</span><span class="grow">{l.main}</span><span class="dim">{l.detail}</span>
+      <div class="menu" role="dialog" aria-label="Audio and subtitles" transition:scale={{ start: 0.94, duration: 220, easing: cubicOut }} use:revealSelected>
+        <section class="col">
+          <div class="menu-h">Audio <span class="menu-n">{player.audioTracks.length}</span></div>
+          <div class="col-list">
+            {#each player.audioTracks as t (t.id)}
+              {@const l = trackLabel(t)}
+              <button class="menu-row" class:on={t.selected} aria-pressed={!!t.selected} onclick={() => player.selectTrack("audio", t.id)}>
+                <span class="check">{#if t.selected}<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10" /></svg>{/if}</span>
+                <span class="grow">
+                  <span class="t-main">{l.lang}{#if l.lang && l.name}<span class="t-sep"> · </span>{/if}{#if l.name}<span class="t-name">{l.name}</span>{/if}</span>
+                  {#if l.detail}<span class="t-detail">{l.detail}</span>{/if}
+                </span>
+              </button>
+            {:else}
+              <p class="none">No audio tracks</p>
+            {/each}
+          </div>
+        </section>
+        <section class="col">
+          <div class="menu-h">Subtitles <span class="menu-n">{player.subTracks.length}</span></div>
+          <div class="col-list">
+            <button class="menu-row" class:on={!player.subTracks.some((t) => t.selected)} onclick={() => player.selectTrack("sub", "no")}>
+              <span class="check">{#if !player.subTracks.some((t) => t.selected)}<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10" /></svg>{/if}</span>
+              <span class="grow"><span class="t-main">Off</span></span>
             </button>
-          {/each}
-        {/if}
+            {#each player.subTracks as t (t.id)}
+              {@const l = trackLabel(t)}
+              <button class="menu-row" class:on={t.selected} aria-pressed={!!t.selected} onclick={() => player.selectTrack("sub", t.id)}>
+                <span class="check">{#if t.selected}<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10" /></svg>{/if}</span>
+                <span class="grow">
+                  <span class="t-main">{l.lang}{#if l.lang && l.name}<span class="t-sep"> · </span>{/if}{#if l.name}<span class="t-name">{l.name}</span>{/if}</span>
+                  {#if l.detail}<span class="t-detail">{l.detail}</span>{/if}
+                </span>
+              </button>
+            {/each}
+          </div>
+        </section>
       </div>
     {/if}
 
@@ -330,7 +406,12 @@
           <div class="played" style="width: {(dragging && scrub !== null ? scrub : progress) * 100}%"></div>
         </div>
         {#if scrub !== null && player.duration}
-          <div class="tip" style="left: {scrub * 100}%">{formatTime(scrub * player.duration)}</div>
+          <div class="tip" style="left: clamp(104px, {scrub * 100}%, calc(100% - 104px))">
+            <div class="thumb" class:ready={thumbReady}>
+              <canvas bind:this={thumbCanvas} width="320" height="180"></canvas>
+            </div>
+            <span class="tip-time">{formatTime(scrub * player.duration)}</span>
+          </div>
         {/if}
       </div>
       <div class="times">
@@ -392,6 +473,7 @@
   .top {
     position: absolute;
     top: var(--header-top);
+    height: var(--control);
     left: 0;
     right: 36px;
     display: flex;
@@ -523,21 +605,43 @@
     position: absolute;
     right: 36px;
     bottom: 150px;
-    width: 320px;
-    max-height: 60vh;
-    overflow-y: auto;
+    width: min(680px, calc(100vw - 72px));
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
     padding: 8px;
-    border-radius: 16px;
+    border-radius: 18px;
     background: var(--glass-strong);
     border: 1px solid var(--line);
     backdrop-filter: blur(30px) saturate(1.6);
     -webkit-backdrop-filter: blur(30px) saturate(1.6);
     box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
   }
+  .col {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .col + .col {
+    border-left: 1px solid rgba(255, 255, 255, 0.08);
+    padding-left: 6px;
+  }
+  .col-list {
+    max-height: min(46vh, 420px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
   .menu-h {
-    padding: 8px 12px 6px;
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    padding: 8px 12px 8px;
     font-size: 13px;
-    font-weight: 600;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .menu-n {
+    font-weight: 500;
     color: var(--text-2);
   }
   .menu-row {
@@ -545,38 +649,57 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    height: 40px;
-    padding: 0 12px;
-    border-radius: 9px;
+    min-height: 44px;
+    padding: 6px 12px;
     border: 0;
+    border-radius: 10px;
     background: transparent;
-    font-weight: 500;
-    font-size: 15px;
     text-align: left;
+    transition: background 0.15s ease;
   }
-  .menu-row:hover,
+  .menu-row:hover {
+    background: rgba(255, 255, 255, 0.07);
+  }
   .menu-row.on {
-    background: rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.92);
+    color: #000;
+  }
+  .menu-row.on .t-detail,
+  .menu-row.on .t-sep {
+    color: rgba(0, 0, 0, 0.55);
   }
   .check {
-    width: 16px;
-    font-size: 14px;
+    flex: 0 0 14px;
+    display: flex;
   }
   .grow {
     flex: 1;
     min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .t-main {
+    font-size: 15px;
+    font-weight: 600;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .dim {
-    color: var(--text-2);
-    font-size: 13px;
+  .t-name {
+    font-weight: 500;
   }
-  .sep {
-    height: 1px;
-    margin: 6px 12px;
-    background: rgba(255, 255, 255, 0.1);
+  .t-sep {
+    color: var(--text-2);
+  }
+  .t-detail {
+    margin-top: 1px;
+    font-size: 12px;
+    color: var(--text-2);
+  }
+  .none {
+    padding: 8px 12px;
+    color: var(--text-2);
+    font-size: 14px;
   }
 
   .bottom {
@@ -709,6 +832,31 @@
     position: absolute;
     bottom: 26px;
     transform: translateX(-50%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    pointer-events: none;
+  }
+  .thumb {
+    width: 208px;
+    height: 117px;
+    border-radius: 10px;
+    overflow: hidden;
+    background: rgba(28, 28, 30, 0.9);
+    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85), 0 14px 34px rgba(0, 0, 0, 0.6);
+  }
+  .thumb canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+    opacity: 0;
+    transition: opacity 0.2s ease;
+  }
+  .thumb.ready canvas {
+    opacity: 1;
+  }
+  .tip-time {
     padding: 4px 10px;
     border-radius: 8px;
     background: var(--glass-strong);

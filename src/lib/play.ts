@@ -1,6 +1,6 @@
 import { goto } from "$app/navigation";
 import { settings } from "./settings.svelte";
-import { getStreams, type Stream } from "./streams";
+import { getStreams, streamIdentity, type Stream } from "./streams";
 import type { MediaType } from "./cinemeta";
 
 export interface PlayContext {
@@ -12,6 +12,8 @@ export interface PlayContext {
   name: string;
   subtitle?: string;
   start?: number;
+  /** Preferred audio language (display name, e.g. "Russian"). */
+  lang?: string;
 }
 
 export interface NavOpts {
@@ -29,6 +31,9 @@ export function playStream(s: Stream, ctx: PlayContext, opts: NavOpts = {}) {
     video: ctx.videoId,
   });
   if (ctx.subtitle) q.set("subtitle", ctx.subtitle);
+  q.set("rid", streamIdentity(s));
+  const lang = ctx.lang ?? settings.audioLanguage;
+  if (lang) q.set("lang", lang);
   if (ctx.start && ctx.start > 5) q.set("t", String(Math.floor(ctx.start)));
   return goto(`/play?${q}`, { replaceState: !!opts.replace });
 }
