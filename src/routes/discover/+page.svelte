@@ -4,6 +4,7 @@
   import { goto } from "$app/navigation";
   import Nav from "$lib/components/Nav.svelte";
   import PosterCard from "$lib/components/PosterCard.svelte";
+  import Segmented from "$lib/components/Segmented.svelte";
   import { getCatalog, type MediaType, type MetaPreview } from "$lib/cinemeta";
   import { posterUrl } from "$lib/play";
   import { GENRES } from "$lib/genres";
@@ -77,31 +78,32 @@
   <h1>Discover</h1>
 
   <div class="bar">
-    <div class="seg" role="tablist" aria-label="Type">
-      <button role="tab" aria-selected={type === "movie"} class:on={type === "movie"} onclick={() => setParam({ type: "movie", genre: sort === "year" ? genre : "" })}>Films</button>
-      <button role="tab" aria-selected={type === "series"} class:on={type === "series"} onclick={() => setParam({ type: "series", genre: sort === "year" ? genre : "" })}>Series</button>
-    </div>
-    <div class="seg" role="tablist" aria-label="List">
-      <button role="tab" aria-selected={sort === "top"} class:on={sort === "top"} onclick={() => setParam({ sort: "top", genre: "" })}>Popular</button>
-      <button role="tab" aria-selected={sort === "imdbRating"} class:on={sort === "imdbRating"} onclick={() => setParam({ sort: "imdbRating", genre: "" })}>Top Rated</button>
-      <button role="tab" aria-selected={sort === "year"} class:on={sort === "year"} onclick={() => setParam({ sort: "year", genre: YEARS[0] })}>By Year</button>
-    </div>
+    <Segmented
+      label="Type" value={type}
+      items={[{ value: "movie", label: "Films" }, { value: "series", label: "Series" }]}
+      onchange={(v) => setParam({ type: v, genre: sort === "year" ? genre : "" })}
+    />
+    <Segmented
+      label="List" value={sort}
+      items={[{ value: "top", label: "Popular" }, { value: "imdbRating", label: "Top Rated" }, { value: "year", label: "By Year" }]}
+      onchange={(v) => setParam({ sort: v, genre: v === "year" ? YEARS[0] : "" })}
+    />
   </div>
 
   <div class="chips">
-    {#if sort !== "year"}
-      <button class="pill" class:on={!genre} aria-pressed={!genre} onclick={() => setParam({ genre: "" })}>All</button>
-    {/if}
-    {#each genreOptions as g (g)}
-      <button class="pill" class:on={genre === g || (sort === "year" && !genre && g === YEARS[0])} aria-pressed={genre === g} onclick={() => setParam({ genre: g })}>{g}</button>
-    {/each}
+    <Segmented
+      variant="chips" size="sm" scroll label="Genre"
+      value={sort === "year" ? genre || YEARS[0] : genre}
+      items={[...(sort === "year" ? [] : [{ value: "", label: "All" }]), ...genreOptions.map((g) => ({ value: g, label: g }))]}
+      onchange={(v) => setParam({ genre: v })}
+    />
   </div>
 
   {#if error}
     <p class="msg">Couldn't load this list. {error}</p>
   {/if}
 
-  <div class="grid">
+  <div class="grid stagger">
     {#each items as item (item.id)}
       <PosterCard {item} />
     {/each}
@@ -131,50 +133,11 @@
     flex-wrap: wrap;
     gap: 12px;
   }
-  .seg {
-    display: flex;
-    gap: 4px;
-    padding: 4px;
-    border-radius: 999px;
-    background: var(--surface);
-  }
-  .seg button {
-    height: 36px;
-    padding: 0 18px;
-    border-radius: 999px;
-    border: 0;
-    background: transparent;
-    font-weight: 600;
-    font-size: 15px;
-  }
-  .seg button.on {
-    background: var(--text);
-    color: #000;
-  }
   .chips {
-    display: flex;
-    gap: 8px;
     margin: 16px -48px 0;
+  }
+  .chips > :global(.seg) {
     padding: 0 48px 4px;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  .chips::-webkit-scrollbar {
-    display: none;
-  }
-  .pill {
-    flex: 0 0 auto;
-    height: 34px;
-    padding: 0 16px;
-    border-radius: 999px;
-    border: 0;
-    background: rgba(120, 120, 128, 0.24);
-    font-weight: 600;
-    font-size: 14px;
-  }
-  .pill.on {
-    background: var(--text);
-    color: #000;
   }
   .grid {
     display: grid;

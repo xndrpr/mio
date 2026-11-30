@@ -7,6 +7,8 @@
   import { library, nextEpisode, WATCHED } from "$lib/library.svelte";
   import { playBest } from "$lib/play";
   import type { MediaType } from "$lib/cinemeta";
+  import { fade, fly, scale } from "svelte/transition";
+  import { cubicOut } from "svelte/easing";
 
   const params = $derived(page.url.searchParams);
   const url = $derived(params.get("url") ?? "");
@@ -189,11 +191,11 @@
   <button class="surface" aria-label={player.paused ? "Play" : "Pause"} onclick={() => { player.togglePause(); poke(); }}></button>
 
   {#if showSpinner}
-    <div class="spinner" aria-label="Loading"></div>
+    <div class="spinner" aria-label="Loading" transition:fade={{ duration: 200 }}></div>
   {/if}
 
   {#if player.error}
-    <div class="error glass">
+    <div class="error glass" in:scale={{ start: 0.94, duration: 260, easing: cubicOut }}>
       <strong>Couldn't play this source</strong>
       <span>{player.error}</span>
       <button class="btn-secondary" onclick={exit}>Choose another source</button>
@@ -245,7 +247,7 @@
     </div>
 
     {#if menuOpen}
-      <div class="menu" role="dialog" aria-label="Audio and subtitles">
+      <div class="menu" role="dialog" aria-label="Audio and subtitles" transition:scale={{ start: 0.92, duration: 220, easing: cubicOut }}>
         <div class="menu-h">Subtitles</div>
         <button class="menu-row" class:on={!player.subTracks.some((t) => t.selected)} onclick={() => player.selectTrack("sub", "no")}>
           <span class="check">{player.subTracks.some((t) => t.selected) ? "" : "✓"}</span><span class="grow">Off</span>
@@ -283,7 +285,7 @@
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
         </button>
         {#if next && !nextDismissed}
-          <div class="up-next glass">
+          <div class="up-next glass" transition:fly={{ x: 24, duration: 320, easing: cubicOut }}>
             <button class="up-next-main" onclick={playNext} disabled={nextLoading}>
               <span class="up-next-art">
                 {#if next.video.thumbnail}<img src={next.video.thumbnail} alt="" />{/if}
@@ -372,13 +374,14 @@
 
   .top {
     position: absolute;
-    top: 28px;
-    left: 36px;
+    top: var(--header-top);
+    left: 0;
     right: 36px;
     display: flex;
     align-items: center;
     gap: 10px;
-    padding-left: 72px; /* clear the traffic lights */
+    padding-left: var(--header-left); /* clear the traffic lights */
+    transition: padding 0.35s var(--ease-out);
   }
   .volume {
     display: flex;
@@ -499,6 +502,7 @@
   }
 
   .menu {
+    transform-origin: bottom right;
     position: absolute;
     right: 36px;
     bottom: 150px;

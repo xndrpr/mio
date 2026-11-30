@@ -30,7 +30,7 @@
     {#if seeAll}<a href={seeAll} class="see-all">See All</a>{/if}
   </div>
   <div class="wrap">
-    <div class="scroller" bind:this={scroller} onscroll={update}>
+    <div class="scroller stagger" bind:this={scroller} onscroll={update}>
       {@render children()}
     </div>
     {#if canLeft}

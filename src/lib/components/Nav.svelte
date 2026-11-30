@@ -1,7 +1,10 @@
 <script lang="ts">
   import { page } from "$app/state";
+  import Logo from "./Logo.svelte";
+  import Segmented from "./Segmented.svelte";
 
   let { overlay = false }: { overlay?: boolean } = $props();
+  let scrolled = $state(false);
 
   const links = [
     { href: "/", label: "Home" },
@@ -12,12 +15,12 @@
   const isActive = (href: string) => (href === "/" ? current === "/" : current.startsWith(href));
 </script>
 
-<header class:overlay data-tauri-drag-region>
-  <a href="/" class="brand">Mio</a>
-  <nav aria-label="Main" class="glass">
-    {#each links as l (l.href)}
-      <a href={l.href} aria-current={isActive(l.href) ? "page" : undefined} class:on={isActive(l.href)}>{l.label}</a>
-    {/each}
+<svelte:window onscroll={() => (scrolled = window.scrollY > 8)} />
+
+<header class:overlay class:scrolled data-tauri-drag-region>
+  <a href="/" class="brand" aria-label="Mio home"><Logo size={26} /></a>
+  <nav aria-label="Main">
+    <Segmented variant="glass" items={links.map((l) => ({ value: l.href, label: l.label, href: l.href }))} value={links.find((l) => isActive(l.href))?.href} />
   </nav>
   <div class="right" data-tauri-drag-region>
     <a href="/search" class="icon-btn glass" aria-label="Search" class:on={current.startsWith("/search")}>
@@ -37,8 +40,18 @@
     display: flex;
     align-items: center;
     gap: 20px;
-    padding: 18px 48px 18px 100px; /* clear the traffic lights */
+    padding: var(--header-top) 48px 14px var(--header-left); /* clear the traffic lights */
+    transition:
+      padding 0.35s var(--ease-out),
+      background 0.35s ease,
+      backdrop-filter 0.35s ease;
     background: linear-gradient(180deg, rgba(0, 0, 0, 0.85) 0%, rgba(0, 0, 0, 0) 100%);
+  }
+  header.scrolled:not(.overlay) {
+    background: rgba(0, 0, 0, 0.55);
+    backdrop-filter: blur(24px) saturate(1.6);
+    -webkit-backdrop-filter: blur(24px) saturate(1.6);
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06);
   }
   header.overlay {
     position: absolute;
@@ -48,30 +61,10 @@
   }
   .brand {
     flex: 1 1 0;
-    font-weight: 800;
-    font-size: 22px;
-    letter-spacing: -0.04em;
+    display: flex;
   }
   nav {
     display: flex;
-    gap: 4px;
-    padding: 5px;
-    border-radius: 999px;
-  }
-  nav a {
-    padding: 9px 20px;
-    border-radius: 999px;
-    font-weight: 500;
-    font-size: 15px;
-    transition: background 0.15s;
-  }
-  nav a:hover:not(.on) {
-    background: rgba(255, 255, 255, 0.08);
-  }
-  nav a.on {
-    background: rgba(255, 255, 255, 0.92);
-    color: #000;
-    font-weight: 600;
   }
   .right {
     flex: 1 1 0;

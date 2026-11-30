@@ -3,6 +3,7 @@
   import Shelf from "$lib/components/Shelf.svelte";
   import PosterCard from "$lib/components/PosterCard.svelte";
   import ContinueCard from "$lib/components/ContinueCard.svelte";
+  import Segmented from "$lib/components/Segmented.svelte";
   import { library } from "$lib/library.svelte";
 
   type Filter = "All" | "Films" | "Series";
@@ -31,15 +32,15 @@
   <section>
     <div class="head">
       <h2>My List</h2>
-      <div class="chips">
-        {#each ["All", "Films", "Series"] as f (f)}
-          <button class="pill" class:on={filter === f} aria-pressed={filter === f} onclick={() => (filter = f as Filter)}>{f}</button>
-        {/each}
-      </div>
+      <Segmented
+        variant="chips" size="sm" label="Filter" value={filter}
+        items={(["All", "Films", "Series"] as Filter[]).map((f) => ({ value: f, label: f }))}
+        onchange={(v) => (filter = v)}
+      />
     </div>
 
     {#if list.length}
-      <div class="grid">
+      <div class="grid stagger">
         {#each list as item (item.id)}
           <PosterCard item={item} />
         {/each}
@@ -81,23 +82,6 @@
     font-size: 22px;
     font-weight: 700;
     letter-spacing: -0.02em;
-  }
-  .chips {
-    display: flex;
-    gap: 8px;
-  }
-  .pill {
-    height: 32px;
-    padding: 0 14px;
-    border-radius: 999px;
-    border: 0;
-    background: rgba(120, 120, 128, 0.24);
-    font-weight: 600;
-    font-size: 14px;
-  }
-  .pill.on {
-    background: var(--text);
-    color: #000;
   }
   .grid {
     display: grid;

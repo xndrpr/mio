@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { MetaPreview } from "$lib/cinemeta";
+  import { fade } from "$lib/fade";
 
   let { item, width = 0, rank }: { item: MetaPreview; width?: number; rank?: number } = $props();
   let failed = $state(false);
@@ -12,9 +13,9 @@
 <a class="card" class:ranked={rank !== undefined} href="/title/{item.type}/{item.id}" style={width ? `flex: 0 0 ${width}px` : ""}>
   {#if rank !== undefined}<span class="rank" aria-hidden="true">{rank}</span>{/if}
   <span class="stack">
-    <span class="poster">
+    <span class="poster lift">
       {#if item.poster && !failed}
-        <img src={item.poster} alt="" loading="lazy" onerror={() => (failed = true)} />
+        <img src={item.poster} alt="" loading="lazy" use:fade onerror={() => (failed = true)} />
       {:else}
         <span class="fallback">{item.name}</span>
       {/if}
@@ -45,13 +46,6 @@
     border-radius: 12px;
     overflow: hidden;
     background: var(--surface-2);
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
-    transition: transform 0.2s ease, box-shadow 0.2s ease;
-  }
-  .card:hover .poster,
-  .card:focus-visible .poster {
-    transform: translateY(-4px);
-    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85), 0 16px 36px rgba(0, 0, 0, 0.6);
   }
   .card:focus-visible {
     outline: none;

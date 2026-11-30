@@ -9,6 +9,7 @@
   import { getCatalog, art, type MetaPreview } from "$lib/cinemeta";
   import { playBest, posterUrl } from "$lib/play";
   import { GENRES } from "$lib/genres";
+  import { fade } from "$lib/fade";
 
   let movies = $state<MetaPreview[]>([]);
   let series = $state<MetaPreview[]>([]);
@@ -127,8 +128,8 @@
     <Shelf title="Trending Series" seeAll="/discover?type=series">
       {#each series.slice(0, 14) as s (s.id)}
         <a class="wide" href="/title/series/{s.id}">
-          <span class="wide-art">
-            <img src={s.background ?? art("background", s.id, "medium")} alt="" loading="lazy" />
+          <span class="wide-art lift">
+            <img src={s.background ?? art("background", s.id, "medium")} alt="" loading="lazy" use:fade />
             <span class="wide-shade"></span>
             <span class="wide-title">{s.name}</span>
           </span>
@@ -155,7 +156,7 @@
 
     <section class="genres">
       <h2>Browse by Genre</h2>
-      <div class="genre-grid">
+      <div class="genre-grid stagger">
         {#each GENRES.slice(0, 12) as g (g.label)}
           <a href="/discover?type=movie&genre={encodeURIComponent(g.label)}" style="background: {g.bg}">{g.label}</a>
         {/each}
@@ -304,12 +305,6 @@
     border-radius: 14px;
     overflow: hidden;
     background: var(--surface-2);
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
-    transition: transform 0.2s ease, box-shadow 0.2s ease;
-  }
-  .wide:hover .wide-art {
-    transform: translateY(-4px);
-    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85), 0 16px 36px rgba(0, 0, 0, 0.6);
   }
   .wide-art img {
     width: 100%;
@@ -361,10 +356,15 @@
     font-weight: 700;
     font-size: 20px;
     letter-spacing: -0.02em;
-    transition: transform 0.2s ease;
+    transition: transform 0.45s var(--spring), filter 0.25s ease;
   }
   .genre-grid a:hover {
-    transform: translateY(-3px);
+    transform: translateY(-4px);
+    filter: brightness(1.18);
+  }
+  .genre-grid a:active {
+    transform: scale(0.97);
+    transition-duration: 0.15s;
   }
 
   .skel {

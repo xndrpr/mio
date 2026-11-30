@@ -23,6 +23,10 @@ export interface Stream {
   size?: number;
   hdr: boolean;
   cached: boolean;
+  /** Audio languages found in the stream description/filename, e.g. ["English", "Italian"]. */
+  languages: string[];
+  /** Release says multi / dual audio without (or besides) naming languages. */
+  multiAudio: boolean;
   filename?: string;
   raw: RawStream;
 }
@@ -101,6 +105,7 @@ function parseStream(s: RawStream, i: number): Stream {
     size,
     hdr: dv || !!hdrTag,
     cached: RE.cached.test(s.name ?? "") || RE.cached.test(text),
+    ...parseLanguages(text),
     filename: s.behaviorHints?.filename,
     raw: s,
   };
@@ -139,4 +144,65 @@ export function formatSize(bytes: number) {
   if (bytes >= 1e12) return (bytes / 1e12).toFixed(1) + " TB";
   if (bytes >= 1e9) return (bytes / 1e9).toFixed(1) + " GB";
   return Math.round(bytes / 1e6) + " MB";
+}
+
+// ---- Audio languages ----
+
+const FLAG_LANG: Record<string, string> = {
+  GB: "English", US: "English", AU: "English", CA: "English", IE: "English", NZ: "English",
+  IT: "Italian", FR: "French", DE: "German", AT: "German", ES: "Spanish", MX: "Latino", AR: "Latino",
+  PT: "Portuguese", BR: "Portuguese", RU: "Russian", UA: "Ukrainian", PL: "Polish", NL: "Dutch",
+  BE: "Dutch", TR: "Turkish", JP: "Japanese", KR: "Korean", CN: "Chinese", TW: "Chinese", HK: "Chinese",
+  IN: "Hindi", SA: "Arabic", AE: "Arabic", EG: "Arabic", CZ: "Czech", SK: "Slovak", HU: "Hungarian",
+  RO: "Romanian", BG: "Bulgarian", GR: "Greek", SE: "Swedish", NO: "Norwegian", DK: "Danish",
+  FI: "Finnish", IL: "Hebrew", TH: "Thai", VN: "Vietnamese", ID: "Indonesian", MY: "Malay",
+  PH: "Filipino", HR: "Croatian", RS: "Serbian", SI: "Slovenian", LT: "Lithuanian", LV: "Latvian",
+  EE: "Estonian", IR: "Persian", PK: "Urdu", BD: "Bengali",
+};
+
+const LANG_WORDS = [
+  "English", "Italian", "French", "German", "Spanish", "Latino", "Castilian", "Portuguese", "Russian",
+  "Ukrainian", "Polish", "Dutch", "Turkish", "Japanese", "Korean", "Chinese", "Mandarin", "Cantonese",
+  "Hindi", "Tamil", "Telugu", "Malayalam", "Kannada", "Bengali", "Arabic", "Czech", "Slovak", "Hungarian",
+  "Romanian", "Bulgarian", "Greek", "Swedish", "Norwegian", "Danish", "Finnish", "Hebrew", "Thai",
+  "Vietnamese", "Indonesian", "Malay", "Filipino", "Croatian", "Serbian", "Slovenian", "Lithuanian",
+  "Latvian", "Estonian", "Persian", "Urdu",
+];
+const WORD_ALIAS: Record<string, string> = { Castilian: "Spanish", Mandarin: "Chinese", Cantonese: "Chinese" };
+
+// Release-name tags; matched case-sensitively in UPPERCASE to avoid false positives.
+const TAG_LANG: Record<string, string> = {
+  ENG: "English", ITA: "Italian", FRE: "French", FRA: "French", VFF: "French", VF2: "French",
+  TRUEFRENCH: "French", GER: "German", DEU: "German", SPA: "Spanish", ESP: "Spanish", LAT: "Latino",
+  POR: "Portuguese", RUS: "Russian", UKR: "Ukrainian", POL: "Polish", PL: "Polish", DUT: "Dutch",
+  NLD: "Dutch", TUR: "Turkish", JPN: "Japanese", KOR: "Korean", CHI: "Chinese", CHS: "Chinese",
+  HIN: "Hindi", TAM: "Tamil", TEL: "Telugu", ARA: "Arabic", CZE: "Czech", HUN: "Hungarian",
+  ROM: "Romanian", RUM: "Romanian", GRE: "Greek", SWE: "Swedish", NOR: "Norwegian", DAN: "Danish",
+  FIN: "Finnish", HEB: "Hebrew", THA: "Thai", VIE: "Vietnamese",
+};
+
+const FLAG_RE = /[\u{1F1E6}-\u{1F1FF}]{2}/gu;
+const WORD_RE = new RegExp(`\\b(${LANG_WORDS.join("|")})\\b`, "gi");
+const TAG_RE = new RegExp(`(?:^|[\\s.\\-_\\[\\](|/•,])(${Object.keys(TAG_LANG).join("|")})(?=$|[\\s.\\-_\\[\\]()|/•,])`, "g");
+const MULTI_RE = /\b(multi(?:-?audio)?|dual[\s.-]?audio|dual)\b/i;
+
+export function parseLanguages(text: string): { languages: string[]; multiAudio: boolean } {
+  const found: string[] = [];
+  const add = (l?: string) => l && !found.includes(l) && found.push(l);
+
+  for (const flag of text.match(FLAG_RE) ?? []) {
+    const code = [...flag].map((c) => String.fromCharCode(c.codePointAt(0)! - 0x1f1e6 + 65)).join("");
+    add(FLAG_LANG[code]);
+  }
+  for (const m of text.matchAll(WORD_RE)) {
+    // "Italian.Job.2003" is a title inside a release name, not an audio track.
+    const before = text[m.index! - 1] ?? " ";
+    const after = text[m.index! + m[1].length] ?? " ";
+    if (/[._]/.test(before) || /[._]/.test(after)) continue;
+    const w = m[1][0].toUpperCase() + m[1].slice(1).toLowerCase();
+    add(WORD_ALIAS[w] ?? w);
+  }
+  for (const m of text.matchAll(TAG_RE)) add(TAG_LANG[m[1]]);
+
+  return { languages: found, multiAudio: MULTI_RE.test(text) || found.length > 1 };
 }

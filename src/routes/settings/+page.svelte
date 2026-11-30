@@ -1,6 +1,7 @@
 <script lang="ts">
   import { settings, normalizeManifestUrl } from "$lib/settings.svelte";
   import { getManifest } from "$lib/streams";
+  import Nav from "$lib/components/Nav.svelte";
 
   let input = $state(settings.aiostreamsUrl);
   let status = $state<{ ok: boolean; text: string } | null>(null);
@@ -34,12 +35,9 @@
   );
 </script>
 
+<Nav />
+
 <main>
-  <header data-tauri-drag-region>
-    <button class="icon-btn glass" aria-label="Back" onclick={() => history.back()}>
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
-    </button>
-  </header>
 
   <h1>Settings</h1>
 
@@ -74,11 +72,6 @@
     max-width: 760px;
     margin: 0 auto;
     padding: 0 48px 80px;
-  }
-  header {
-    display: flex;
-    padding: 22px 0 22px 72px;
-    margin-left: -48px;
   }
   h1 {
     margin: 24px 0 28px;

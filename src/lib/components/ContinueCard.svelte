@@ -3,6 +3,7 @@
   import { library, type Progress } from "$lib/library.svelte";
   import { playBest } from "$lib/play";
   import { formatTime } from "$lib/player.svelte";
+  import { fade } from "$lib/fade";
 
   let { p }: { p: Progress } = $props();
   let busy = $state(false);
@@ -26,14 +27,16 @@
 </script>
 
 <div class="card">
-  <button class="art" onclick={go} disabled={busy} aria-label="{p.upNext ? 'Play' : 'Resume'} {p.name} {label}">
-    <img src={art("background", p.metaId, "medium")} alt="" loading="lazy" />
+  <button class="art-btn" onclick={go} disabled={busy} aria-label="{p.upNext ? 'Play' : 'Resume'} {p.name} {label}">
+   <span class="art lift">
+    <img src={art("background", p.metaId, "medium")} alt="" loading="lazy" use:fade />
     <span class="shade"></span>
     <span class="title">{p.name}</span>
     {#if busy}<span class="busy">Finding a source…</span>{/if}
     {#if pct > 0 && !p.upNext}
       <span class="track"><span style="width: {pct * 100}%"></span></span>
     {/if}
+   </span>
   </button>
   <button class="x" aria-label="Remove {p.name} from Continue Watching" onclick={() => library.dismiss(p.metaId)}>
     <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
@@ -52,23 +55,21 @@
     flex-direction: column;
     gap: 10px;
   }
+  .art-btn {
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    text-align: left;
+  }
   .art {
-    position: relative;
     display: block;
     width: 100%;
     height: 225px;
-    padding: 0;
-    border: 0;
     border-radius: 14px;
     overflow: hidden;
     background: var(--surface-2);
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
-    text-align: left;
-    transition: transform 0.2s ease, box-shadow 0.2s ease;
-  }
-  .art:hover {
-    transform: translateY(-4px);
-    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85), 0 16px 36px rgba(0, 0, 0, 0.6);
   }
   img {
     width: 100%;

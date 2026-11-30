@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- background: deep night sky, warmer toward the bottom -->
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#16202c"/>
+      <stop offset="0.55" stop-color="#0c0f15"/>
+      <stop offset="1" stop-color="#1a0f0c"/>
+    </linearGradient>
+    <!-- the lantern orb -->
+    <radialGradient id="orb" cx="0.38" cy="0.32" r="0.75">
+      <stop offset="0" stop-color="#fff3dc"/>
+      <stop offset="0.28" stop-color="#ffd39a"/>
+      <stop offset="0.62" stop-color="#ff9a5c"/>
+      <stop offset="1" stop-color="#d9532b"/>
+    </radialGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ffb070" stop-opacity="0.55"/>
+      <stop offset="0.55" stop-color="#ff8a4c" stop-opacity="0.14"/>
+      <stop offset="1" stop-color="#ff8a4c" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.14"/>
+      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <!-- play triangle cut out of the orb -->
+    <mask id="cut">
+      <rect width="1024" height="1024" fill="#fff"/>
+      <path d="M474.1 394.9 L635.0 487.1 Q657.6 500.0 635.0 512.9 L474.1 605.1 Q451.6 618.0 451.6 592.0 L451.6 408.0 Q451.6 382.0 474.1 394.9 Z" fill="#000"/>
+    </mask>
+    <clipPath id="squircle">
+      <rect x="100" y="100" width="824" height="824" rx="185" ry="185"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#squircle)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#bg)"/>
+    <circle cx="512" cy="520" r="380" fill="url(#glow)"/>
+    <circle cx="512" cy="500" r="220" fill="url(#orb)" mask="url(#cut)"/>
+    <!-- horizon hills in front of the setting orb, echoing the Lantern hero -->
+    <path d="M100 716 Q290 650 480 700 T924 676 L924 924 L100 924 Z" fill="#0b0b10"/>
+    <path d="M100 716 Q290 650 480 700 T924 676" fill="none" stroke="#ffb27a" stroke-opacity="0.35" stroke-width="3"/>
+    <path d="M100 790 Q330 740 560 784 T924 770 L924 924 L100 924 Z" fill="#060609"/>
+    <rect x="100" y="100" width="824" height="412" fill="url(#sheen)"/>
+  </g>
+  <rect x="100.5" y="100.5" width="823" height="823" rx="185" ry="185" fill="none" stroke="#ffffff" stroke-opacity="0.08"/>
+</svg>

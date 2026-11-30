@@ -7,6 +7,10 @@
   import { playStream } from "$lib/play";
   import { library, WATCHED } from "$lib/library.svelte";
   import { formatTime } from "$lib/player.svelte";
+  import Segmented from "$lib/components/Segmented.svelte";
+  import { fade } from "$lib/fade";
+  import { flip } from "svelte/animate";
+  import { fly } from "svelte/transition";
 
   const type = $derived(page.params.type as MediaType);
   const id = $derived(page.params.id as string);
@@ -20,6 +24,7 @@
   let streamsState = $state<"idle" | "loading" | "ok" | "error">("idle");
   let streamsError = $state("");
   let filter = $state<"All" | Quality>("All");
+  let langFilter = $state("All");
   let logoFailed = $state(false);
   let retry = $state(0);
 
@@ -64,6 +69,7 @@
     void retry;
     streams = [];
     filter = "All";
+    langFilter = "All";
     if (!sid || !url) {
       streamsState = "idle";
       return;
@@ -87,7 +93,19 @@
   const qualities = $derived(
     (["4K", "1080p", "720p", "SD"] as Quality[]).filter((q) => streams.some((s) => s.quality === q)),
   );
-  const visible = $derived(filter === "All" ? streams : streams.filter((s) => s.quality === filter));
+  // Languages across all sources, most common first.
+  const languages = $derived.by(() => {
+    const count = new Map<string, number>();
+    for (const s of streams) for (const l of s.languages) count.set(l, (count.get(l) ?? 0) + 1);
+    return [...count.entries()].sort((a, b) => b[1] - a[1]).map(([l]) => l);
+  });
+  const visible = $derived(
+    streams.filter(
+      (s) => (filter === "All" || s.quality === filter) && (langFilter === "All" || s.languages.includes(langFilter)),
+    ),
+  );
+  const langLine = (s: Stream) =>
+    s.languages.length ? s.languages.join(", ") : s.multiAudio ? "Multi audio" : "";
   const best = $derived(streams[0] ?? null);
 
   const subtitleLine = $derived(
@@ -152,7 +170,7 @@
 <div class="page">
   <section class="hero">
     {#if meta?.background}
-      <img class="backdrop" src={meta.background.replace("/medium/", "/large/")} alt="" />
+      <img class="backdrop" src={meta.background.replace("/medium/", "/large/")} alt="" use:fade />
     {/if}
     <div class="shade-left"></div>
     <div class="shade-bottom"></div>
@@ -205,19 +223,18 @@
 
   {#if meta && type === "series"}
     <section class="episodes">
-      <div class="seasons" role="tablist" aria-label="Seasons">
-        {#each seasons as s (s)}
-          <button role="tab" aria-selected={s === season} class="pill" class:on={s === season} onclick={() => (season = s)}>
-            {s === 0 ? "Specials" : `Season ${s}`}
-          </button>
-        {/each}
-      </div>
-      <div class="shelf">
+      <Segmented
+        variant="chips" label="Seasons" value={season}
+        items={seasons.map((s) => ({ value: s, label: s === 0 ? "Specials" : `Season ${s}` }))}
+        onchange={(v) => (season = v)}
+      />
+      {#key season}
+      <div class="shelf stagger">
         {#each episodes as v (v.id)}
           {@const st = epState(v)}
           <button class="ep" class:current={episode?.id === v.id} onclick={() => pickEpisode(v)}>
-            <span class="ep-art">
-              {#if v.thumbnail}<img src={v.thumbnail} alt="" loading="lazy" />{/if}
+            <span class="ep-art lift">
+              {#if v.thumbnail}<img src={v.thumbnail} alt="" loading="lazy" use:fade />{/if}
               {#if st.pct > 0}
                 <span class="ep-track"><span style="width: {st.pct * 100}%"></span></span>
               {/if}
@@ -232,6 +249,7 @@
           </button>
         {/each}
       </div>
+      {/key}
     </section>
   {/if}
 
@@ -266,26 +284,52 @@
             <span class="best-text">
               <span class="best-k">{resumeAt ? `Resume from ${formatTime(resumeAt)} · ` : ""}Best Match{best.cached ? " · Instant" : ""}</span>
               <span class="best-label">{best.label}</span>
-              <span class="best-meta">{best.meta}</span>
+              <span class="best-meta">{best.meta}{#if langLine(best)}<span class="lang"> · {langLine(best)}</span>{/if}</span>
             </span>
           </button>
 
-          {#if qualities.length > 1}
+          {#if qualities.length > 1 || languages.length > 1}
             <div class="filters">
-              {#each ["All", ...qualities] as f (f)}
-                <button class="pill sm" class:on={filter === f} aria-pressed={filter === f} onclick={() => (filter = f as typeof filter)}>{f}</button>
-              {/each}
+              {#if qualities.length > 1}
+                <div class="filter-row">
+                  <span class="filter-k">Quality</span>
+                  <Segmented
+                    variant="chips" size="sm" label="Quality" value={filter}
+                    items={(["All", ...qualities] as (typeof filter)[]).map((f) => ({ value: f, label: f }))}
+                    onchange={(v) => (filter = v)}
+                  />
+                </div>
+              {/if}
+              {#if languages.length > 1}
+                <div class="filter-row">
+                  <span class="filter-k">Audio</span>
+                  <Segmented
+                    variant="chips" size="sm" label="Audio language" value={langFilter}
+                    items={["All", ...languages].map((l) => ({ value: l, label: l }))}
+                    onchange={(v) => (langFilter = v)}
+                  />
+                </div>
+              {/if}
             </div>
           {/if}
 
           <div class="count">{visible.length} source{visible.length === 1 ? "" : "s"}</div>
           <div class="list">
-            {#each visible as s (s.key)}
-              <button class="row" onclick={() => play(s)} title={s.filename ?? s.raw.description ?? ""}>
+            {#each visible as s, i (s.key)}
+              <button
+                class="row" onclick={() => play(s)}
+                animate:flip={{ duration: 320, easing: (t) => 1 - Math.pow(1 - t, 3) }}
+                in:fly={{ y: 8, duration: 260, delay: Math.min(i, 10) * 18 }} title={s.filename ?? s.raw.description ?? ""}>
                 <span class="badge" class:hi={s.quality === "4K"}>{s.quality}</span>
                 <span class="row-text">
                   <span class="row-label">{s.label}</span>
                   <span class="row-meta">{s.meta}</span>
+                  {#if langLine(s)}
+                    <span class="row-lang">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z" /><path d="M15.5 8.5a5 5 0 0 1 0 7" /></svg>
+                      {langLine(s)}
+                    </span>
+                  {/if}
                 </span>
                 {#if s.cached}<span class="instant" title="Cached on TorBox">Instant</span>{/if}
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8e8e93" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
@@ -364,9 +408,11 @@
     position: relative;
     z-index: 2;
     display: flex;
-    padding: 22px 48px 22px 120px;
+    padding: var(--header-top) 48px 0 var(--header-left);
+    transition: padding 0.35s var(--ease-out);
   }
   .hero-body {
+    animation: rise-in 0.7s var(--ease-out) both;
     position: relative;
     z-index: 2;
     max-width: 640px;
@@ -428,29 +474,10 @@
     margin-top: -60px;
     padding-left: 48px;
   }
-  .seasons,
   .filters {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
-  }
-  .pill {
-    height: 38px;
-    padding: 0 18px;
-    border-radius: 999px;
-    border: 0;
-    background: rgba(120, 120, 128, 0.24);
-    font-weight: 600;
-    font-size: 15px;
-  }
-  .pill.sm {
-    height: 34px;
-    padding: 0 16px;
-    font-size: 14px;
-  }
-  .pill.on {
-    background: var(--text);
-    color: #000;
   }
   .shelf {
     display: flex;
@@ -480,8 +507,6 @@
     border-radius: 14px;
     overflow: hidden;
     background: var(--surface-2);
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
-    transition: transform 0.2s ease, box-shadow 0.2s ease;
   }
   .ep-art {
     position: relative;
@@ -506,11 +531,9 @@
     height: 100%;
     object-fit: cover;
   }
-  .ep:hover .ep-art {
-    transform: scale(1.02);
-  }
-  .ep.current .ep-art {
-    box-shadow: 0 0 0 3px var(--text), 0 14px 36px rgba(0, 0, 0, 0.6);
+  .ep.current .ep-art::after {
+    opacity: 1;
+    box-shadow: inset 0 0 0 3px var(--text);
   }
   .ep-n {
     margin-top: 6px;
@@ -628,7 +651,40 @@
     margin-top: 4px;
   }
   .filters {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
     margin-top: 20px;
+  }
+  .filter-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+  .filter-k {
+    flex: 0 0 56px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-2);
+  }
+  .row-lang {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 3px;
+    font-size: 13px;
+    color: #d1d1d6;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .row-lang svg {
+    flex: 0 0 auto;
+    color: var(--text-2);
+  }
+  .lang {
+    color: #d1d1d6;
   }
   .count {
     margin: 22px 4px 10px;

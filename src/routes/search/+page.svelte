@@ -3,6 +3,7 @@
   import { goto } from "$app/navigation";
   import Nav from "$lib/components/Nav.svelte";
   import PosterCard from "$lib/components/PosterCard.svelte";
+  import Segmented from "$lib/components/Segmented.svelte";
   import { getCatalog, art, type MetaPreview } from "$lib/cinemeta";
   import { posterUrl } from "$lib/play";
 
@@ -86,9 +87,11 @@
   </label>
 
   <div class="chips">
-    {#each ["All", "Films", "Series"] as c (c)}
-      <button class="pill" class:on={chip === c} aria-pressed={chip === c} onclick={() => (chip = c as Chip)}>{c}</button>
-    {/each}
+    <Segmented
+      variant="chips" size="sm" label="Filter" value={chip}
+      items={(["All", "Films", "Series"] as Chip[]).map((c) => ({ value: c, label: c }))}
+      onchange={(v) => (chip = v)}
+    />
     <div style="flex: 1"></div>
     {#if searched && !loading}<span class="count">{films.length + series.length} results</span>{/if}
     {#if loading}<span class="count">Searching…</span>{/if}
@@ -116,7 +119,7 @@
         <h2>{sec.title}</h2>
         <span class="count">{sec.items.length} result{sec.items.length === 1 ? "" : "s"}</span>
       </div>
-      <div class="grid">
+      <div class="grid stagger">
         {#each sec.items as item (item.id)}
           <PosterCard {item} />
         {/each}
@@ -188,19 +191,6 @@
     align-items: center;
     gap: 8px;
     margin-top: 16px;
-  }
-  .pill {
-    height: 34px;
-    padding: 0 16px;
-    border-radius: 999px;
-    border: 0;
-    background: rgba(120, 120, 128, 0.24);
-    font-weight: 600;
-    font-size: 14px;
-  }
-  .pill.on {
-    background: var(--text);
-    color: #000;
   }
   .count {
     color: var(--text-2);
