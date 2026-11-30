@@ -10,6 +10,10 @@
 </p>
 
 <p align="center">
+  <sub><b>Stre</b>mio − <b>Stre</b> = <b>Mio</b>. Same idea, less baggage.</sub>
+</p>
+
+<p align="center">
   <img src="docs/screenshots/home.jpg" alt="Mio home screen" width="900">
 </p>
 
