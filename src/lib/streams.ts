@@ -239,14 +239,27 @@ function languagesIn(text: string): string[] {
   return found;
 }
 
+// AIOStreams' formatter writes audio languages after 🌎 and subtitles after 📝 —
+// often on the same line ("🌎 English • Hindi📝 English"), so split on the markers, not lines.
+const AIO_AUDIO = /🌎\s*([^\n📝]*)/u;
+const AIO_SUBS = /📝[^\n]*/gu;
+
 /**
  * Audio languages from a stream's description/filename.
- * Lines that describe subtitles are ignored; if some lines are explicitly about audio/dubs,
- * only those (plus release-name tags) count. Very long lists without an explicit audio
- * marker are almost always subtitle lists, so they're reported as uncertain.
+ * - AIOStreams' explicit 🌎 audio field is authoritative when present.
+ * - Subtitle lists (📝 …, "Subs: …") are always ignored.
+ * - Otherwise: lines explicitly about audio/dubs, release-name tags, Russian scene hints.
+ * Very long lists without an explicit audio marker are reported as uncertain.
  */
 export function parseLanguages(text: string): { languages: string[]; multiAudio: boolean; languagesUncertain: boolean } {
-  const lines = text.split(/\n|\r/).filter((l) => !SUB_LINE.test(l));
+  const explicit = text.match(AIO_AUDIO)?.[1];
+  if (explicit !== undefined && languagesIn(explicit).length) {
+    const languages = languagesIn(explicit);
+    return { languages, multiAudio: languages.length > 1, languagesUncertain: false };
+  }
+
+  const noSubs = text.replace(AIO_SUBS, "");
+  const lines = noSubs.split(/\n|\r/).filter((l) => !SUB_LINE.test(l));
   const audioLines = lines.filter((l) => AUDIO_LINE.test(l) && languagesIn(l).length);
   const pool = audioLines.length ? audioLines : lines;
   const languages: string[] = [];
@@ -259,7 +272,7 @@ export function parseLanguages(text: string): { languages: string[]; multiAudio:
     if (RU_HINT.test(l)) push("Russian");
   }
   const uncertain = !audioLines.length && languages.length > 6;
-  return { languages, multiAudio: MULTI_RE.test(text) || languages.length > 1, languagesUncertain: uncertain };
+  return { languages, multiAudio: MULTI_RE.test(noSubs) || languages.length > 1, languagesUncertain: uncertain };
 }
 
 // ---- Languages learned from real playback ----
