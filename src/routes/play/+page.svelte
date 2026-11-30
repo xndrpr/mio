@@ -48,45 +48,67 @@
   }
 
   // ---- seek-bar previews ----
-  const THUMB_STEP = 5; // seconds per cached thumbnail
+  // Rust keeps a thumbnail strip (GPU-rendered, filled in the background). Each request
+  // returns the nearest ready frame instantly; we keep asking while hovering so the exact
+  // frame replaces it as soon as it's rendered.
+  const TW = 256, TH = 144;
   let thumbCanvas = $state<HTMLCanvasElement>();
   let thumbReady = $state(false);
-  let thumbCache = new Map<number, ImageData>();
-  let wantedThumb = -1;
+  let thumbAvailable = $state(true);
+  let hoverTime = -1;
+  let shownTime = -1;
   let thumbTimer: ReturnType<typeof setTimeout>;
+  let inflight = false;
 
   $effect(() => {
     void url;
-    thumbCache = new Map();
     thumbReady = false;
-  });
-  $effect(() => {
-    if (scrub === null || !player.duration || !player.loaded) return;
-    const key = Math.round((scrub * player.duration) / THUMB_STEP);
-    untrack(() => requestThumb(key));
+    thumbAvailable = true;
+    shownTime = -1;
   });
 
-  function drawThumb(img: ImageData) {
-    thumbCanvas?.getContext("2d")?.putImageData(img, 0, 0);
-    thumbReady = true;
-  }
-  function requestThumb(key: number) {
-    wantedThumb = key;
-    const hit = thumbCache.get(key);
-    if (hit) return drawThumb(hit);
-    clearTimeout(thumbTimer);
-    thumbTimer = setTimeout(async () => {
-      try {
-        const buf = await invoke<ArrayBuffer>("player_preview", { time: key * THUMB_STEP });
-        const px = new Uint8ClampedArray(buf);
-        for (let i = 3; i < px.length; i += 4) px[i] = 255; // rgb0 → opaque
-        const img = new ImageData(px, 320, 180);
-        thumbCache.set(key, img);
-        if (wantedThumb === key) drawThumb(img);
-      } catch {
-        /* stale request or stream can't be sampled: keep the last frame */
+  // Warm the strip a few seconds into playback, so it's mostly ready before the first hover.
+  $effect(() => {
+    if (!player.loaded) return;
+    const t = setTimeout(() => invoke("player_preview", { time: -1 }).catch(() => (thumbAvailable = false)), 4000);
+    return () => clearTimeout(t);
+  });
+
+  $effect(() => {
+    if (scrub === null || !player.duration || !player.loaded) {
+      hoverTime = -1;
+      clearTimeout(thumbTimer);
+      return;
+    }
+    hoverTime = scrub * player.duration;
+    untrack(() => fetchThumb());
+  });
+
+  async function fetchThumb() {
+    if (inflight || hoverTime < 0 || !thumbAvailable) return;
+    inflight = true;
+    const want = hoverTime;
+    try {
+      const buf = await invoke<ArrayBuffer>("player_preview", { time: want });
+      if (buf.byteLength > 4) {
+        const t = new DataView(buf, 0, 4).getFloat32(0, true);
+        if (t !== shownTime) {
+          const img = new ImageData(new Uint8ClampedArray(buf, 4, TW * TH * 4), TW, TH);
+          thumbCanvas?.getContext("2d")?.putImageData(img, 0, 0);
+          shownTime = t;
+          thumbReady = true;
+        }
       }
-    }, 120);
+    } catch {
+      thumbAvailable = false; // e.g. a stream that can't be sampled
+    } finally {
+      inflight = false;
+    }
+    // Still hovering and not exact yet (or the pointer moved): ask again shortly.
+    if (hoverTime >= 0 && (Math.abs(shownTime - hoverTime) > Math.max(8, player.duration / 240) || hoverTime !== want)) {
+      clearTimeout(thumbTimer);
+      thumbTimer = setTimeout(fetchThumb, 140);
+    }
   }
 
   // ---- progress ----
@@ -407,8 +429,8 @@
         </div>
         {#if scrub !== null && player.duration}
           <div class="tip" style="left: clamp(104px, {scrub * 100}%, calc(100% - 104px))">
-            <div class="thumb" class:ready={thumbReady}>
-              <canvas bind:this={thumbCanvas} width="320" height="180"></canvas>
+            <div class="thumb" class:ready={thumbReady} class:off={!thumbAvailable}>
+              <canvas bind:this={thumbCanvas} width="256" height="144"></canvas>
             </div>
             <span class="tip-time">{formatTime(scrub * player.duration)}</span>
           </div>
@@ -845,6 +867,9 @@
     overflow: hidden;
     background: rgba(28, 28, 30, 0.9);
     box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85), 0 14px 34px rgba(0, 0, 0, 0.6);
+  }
+  .thumb.off {
+    display: none;
   }
   .thumb canvas {
     width: 100%;

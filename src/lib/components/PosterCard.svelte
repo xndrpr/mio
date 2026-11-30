@@ -11,7 +11,13 @@
 </script>
 
 <a class="card" class:ranked={rank !== undefined} href="/title/{item.type}/{item.id}" style={width ? `flex: 0 0 ${width}px` : ""}>
-  {#if rank !== undefined}<span class="rank" aria-hidden="true">{rank}</span>{/if}
+  {#if rank !== undefined}
+    <!-- SVG so the outline is painted *under* the fill: system-font digits have overlapping
+         contours, and a CSS text-stroke would draw those inner lines (the "star" in 2, 6, 9). -->
+    <svg class="rank" viewBox="0 0 {rank >= 10 ? 128 : 72} 100" aria-hidden="true">
+      <text x="100%" y="92" text-anchor="end" paint-order="stroke" stroke="#636366" stroke-width="4" stroke-linejoin="round" fill="#1c1c1e">{rank}</text>
+    </svg>
+  {/if}
   <span class="stack">
     <span class="poster lift">
       {#if item.poster && !failed}
@@ -84,14 +90,15 @@
     white-space: nowrap;
   }
   .rank {
-    flex: 0 0 64px;
+    flex: 0 0 auto;
+    height: 118px;
     margin-bottom: 44px;
+    overflow: visible;
+  }
+  .rank text {
+    font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
     font-weight: 800;
-    font-size: 120px;
-    line-height: 0.8;
+    font-size: 124px;
     letter-spacing: -0.08em;
-    color: #1c1c1e;
-    -webkit-text-stroke: 2px #636366;
-    text-align: right;
   }
 </style>

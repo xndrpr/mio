@@ -205,6 +205,16 @@ const TAG_LANG: Record<string, string> = {
 const FLAG_RE = /[\u{1F1E6}-\u{1F1FF}]{2}/gu;
 const WORD_RE = new RegExp(`\\b(${LANG_WORDS.join("|")})\\b`, "gi");
 const TAG_RE = new RegExp(`(?:^|[\\s.\\-_\\[\\](|/•,])(${Object.keys(TAG_LANG).join("|")})(?=$|[\\s.\\-_\\[\\]()|/•,])`, "g");
+// Capitalised release-name tags ("Movie.2021.Rus.Ukr.Eng.mkv").
+const CAP_TAG_LANG: Record<string, string> = {
+  Rus: "Russian", Ukr: "Ukrainian", Eng: "English", Ita: "Italian", Fre: "French", Fra: "French",
+  Ger: "German", Deu: "German", Spa: "Spanish", Esp: "Spanish", Jpn: "Japanese", Kor: "Korean",
+  Pol: "Polish", Por: "Portuguese", Tur: "Turkish", Cze: "Czech", Hun: "Hungarian",
+};
+const CAP_TAG_RE = new RegExp(`(?:^|[\\s.\\-_\\[\\](|/•,])(${Object.keys(CAP_TAG_LANG).join("|")})(?=$|[\\s.\\-_\\[\\]()|/•,])`, "g");
+// Russian scene voice-over markers and Cyrillic text are strong hints of a Russian track.
+const RU_HINT = /\b(MVO|DVO|AVO)\b|[\u0400-\u04FF]{4,}/;
+
 const MULTI_RE = /\b(multi(?:-?audio)?|dual[\s.-]?audio|dual)\b/i;
 
 const SUB_LINE = /(💬|📝|🔤|🔠|\bsubs?\b|subtitles?|\bcc\b|subbed|\bsdh\b)/i;
@@ -241,10 +251,12 @@ export function parseLanguages(text: string): { languages: string[]; multiAudio:
   const pool = audioLines.length ? audioLines : lines;
   const languages: string[] = [];
   for (const l of pool) for (const lang of languagesIn(l)) if (!languages.includes(lang)) languages.push(lang);
-  // Release-name tags (ITA.ENG) are reliable audio markers wherever they appear.
-  for (const l of lines) for (const m of l.matchAll(TAG_RE)) {
-    const lang = TAG_LANG[m[1]];
-    if (lang && !languages.includes(lang)) languages.push(lang);
+  // Release-name tags (ITA.ENG, Rus.Eng) are reliable audio markers wherever they appear.
+  const push = (lang?: string) => lang && !languages.includes(lang) && languages.push(lang);
+  for (const l of lines) {
+    for (const m of l.matchAll(TAG_RE)) push(TAG_LANG[m[1]]);
+    for (const m of l.matchAll(CAP_TAG_RE)) push(CAP_TAG_LANG[m[1]]);
+    if (RU_HINT.test(l)) push("Russian");
   }
   const uncertain = !audioLines.length && languages.length > 6;
   return { languages, multiAudio: MULTI_RE.test(text) || languages.length > 1, languagesUncertain: uncertain };
@@ -284,6 +296,12 @@ function applyKnownLanguages(s: Stream): Stream {
   const known = readKnown()[streamIdentity(s)];
   if (!known?.length) return s;
   return { ...s, languages: known, multiAudio: known.length > 1, languagesUncertain: false, languagesVerified: true };
+}
+
+/** Mark a stream's languages as verified from its real audio tracks. */
+export function withVerifiedLanguages(s: Stream, languages: string[]): Stream {
+  rememberAudioLanguages(streamIdentity(s), languages.length ? languages : ["Unknown"]);
+  return { ...s, languages, multiAudio: languages.length > 1, languagesUncertain: false, languagesVerified: true };
 }
 
 /** ISO 639 codes mpv understands for `alang`, by display name. */

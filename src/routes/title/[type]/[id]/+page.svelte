@@ -10,6 +10,9 @@
   import Segmented from "$lib/components/Segmented.svelte";
   import FilterMenu from "$lib/components/FilterMenu.svelte";
   import { personPhoto } from "$lib/people";
+  import { invoke } from "@tauri-apps/api/core";
+  import { untrack } from "svelte";
+  import { LANG_CODES, languageName, withVerifiedLanguages } from "$lib/streams";
   import { fade } from "$lib/fade";
   import { flip } from "svelte/animate";
   import { fly } from "svelte/transition";
@@ -113,15 +116,61 @@
   // Only confident language info participates in the language filter.
   const confidentLangs = (st: Stream) => (st.languagesUncertain ? [] : st.languages);
 
+  /** Languages found in sources first (your preferred one on top), then every other language. */
+  const langOptions = $derived.by(() => {
+    const pref = settings.audioLanguage;
+    const found = optionsFor(confidentLangs).sort((a, b) => (b.value === pref ? 1 : 0) - (a.value === pref ? 1 : 0));
+    const have = new Set(found.map((o) => o.value));
+    const rest = Object.keys(LANG_CODES).filter((l) => l !== "Latino" && !have.has(l)).sort();
+    const ordered = pref && !have.has(pref) ? [pref, ...rest.filter((l) => l !== pref)] : rest;
+    return [...found, ...ordered.map((value) => ({ value, count: 0 }))];
+  });
+
+
   const filterDefs = $derived([
     { key: "quality", label: "Quality", options: optionsFor((x) => x.quality, ["4K", "1080p", "720p", "SD"]) },
     { key: "hdr", label: "HDR", options: optionsFor((x) => x.hdrType, ["Dolby Vision", "HDR10+", "HDR10", "HDR", "SDR"]) },
-    { key: "lang", label: "Language", options: optionsFor(confidentLangs) },
+    { key: "lang", label: "Language", options: langOptions },
     { key: "audio", label: "Audio", options: optionsFor((x) => x.audioFormat, ["Atmos", "TrueHD", "DTS-HD MA", "DTS-X", "DTS", "DD+", "DD", "AAC", "FLAC"]) },
     { key: "source", label: "Source", options: optionsFor((x) => x.source, ["REMUX", "BluRay", "WEB-DL", "WEBRip", "HDTV"]) },
     { key: "codec", label: "Codec", options: optionsFor((x) => x.codec, ["HEVC", "AV1", "H.264"]) },
     { key: "size", label: "Size", options: optionsFor((x) => sizeBucket(x.size), ["Under 5 GB", "5–15 GB", "15–40 GB", "Over 40 GB"]) },
   ] as { key: keyof typeof NO_FILTERS; label: string; options: { value: string; count: number }[] }[]);
+
+  // ---- Real audio tracks: read from the files themselves (Instant/cached sources only,
+  // so nothing new gets downloaded to TorBox). Runs automatically when you pick a language.
+  const canProbe = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+  let checking = $state<{ done: number; total: number } | null>(null);
+  const unchecked = $derived(streams.filter((x) => x.cached && !x.languagesVerified));
+
+  async function checkAudio(limit = 12) {
+    if (checking || !canProbe) return;
+    const targets = unchecked.slice(0, limit);
+    if (!targets.length) return;
+    const sid = streamId;
+    checking = { done: 0, total: targets.length };
+    const queue = [...targets];
+    const worker = async () => {
+      while (queue.length) {
+        const t = queue.shift()!;
+        try {
+          const tracks = await invoke<{ lang?: string }[]>("probe_audio_tracks", { url: t.url });
+          if (streamId !== sid) return;
+          const named = [...new Set(tracks.map((x) => languageName(x.lang)).filter(Boolean))];
+          streams = streams.map((x) => (x.key === t.key ? withVerifiedLanguages(x, named) : x));
+        } catch {
+          /* unreachable source: leave it unverified */
+        }
+        if (checking) checking = { ...checking, done: checking.done + 1 };
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+    checking = null;
+  }
+
+  $effect(() => {
+    if (f.lang !== "Any") untrack(() => checkAudio());
+  });
 
   const anyCached = $derived(streams.some((x) => x.cached));
   const filtersActive = $derived(instantOnly || Object.values(f).some((v) => v !== "Any"));
@@ -349,8 +398,27 @@
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z" /></svg>Instant
                 </button>
               {/if}
+              {#if canProbe && unchecked.length && !checking}
+                <button class="toggle" onclick={() => checkAudio()} title="Read the real audio tracks of Instant sources">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z" /><path d="M15.5 8.5a5 5 0 0 1 0 7" /></svg>Check audio
+                </button>
+              {/if}
               {#if filtersActive}
                 <button class="reset" onclick={() => { f = { ...NO_FILTERS }; instantOnly = false; }}>Reset</button>
+              {/if}
+            </div>
+          {/if}
+
+          {#if checking}
+            <div class="checking" role="status">
+              <span class="spin" aria-hidden="true"></span>
+              Checking audio tracks of Instant sources… {checking.done}/{checking.total}
+            </div>
+          {:else if f.lang !== "Any" && !visible.length}
+            <div class="checking" role="status">
+              No checked source has {f.lang} audio{unchecked.length ? "" : ". Try a source that isn't Instant, or another release"}.
+              {#if canProbe && unchecked.length}
+                <button class="link" onclick={() => checkAudio(24)}>Check {Math.min(unchecked.length, 24)} more</button>
               {/if}
             </div>
           {/if}
@@ -756,6 +824,38 @@
   }
   .reset {
     background: transparent;
+  }
+  .checking {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 14px;
+    padding: 12px 16px;
+    border-radius: 12px;
+    background: var(--surface);
+    color: var(--text-2);
+    font-size: 14px;
+  }
+  .checking .link {
+    margin-left: auto;
+    border: 0;
+    background: none;
+    color: var(--text);
+    font-weight: 600;
+    font-size: 14px;
+  }
+  .spin {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: 2px solid rgba(255, 255, 255, 0.2);
+    border-top-color: var(--text);
+    animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
   }
   .verified {
     margin-left: 6px;

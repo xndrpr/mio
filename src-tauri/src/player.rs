@@ -14,8 +14,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::nowplaying;
 use crate::power::NoSleep;
-use crate::preview::Preview;
-use std::sync::atomic::{AtomicU64, Ordering};
+use crate::preview::Thumbnails;
 use crate::video::VideoSurface;
 
 struct Session {
@@ -30,10 +29,8 @@ pub struct PlayerState {
     now: Arc<Mutex<nowplaying::Info>>,
     /// URL of the file currently playing (for seek-bar previews).
     url: Mutex<String>,
-    /// Thumbnail generator for the current URL, created on first hover.
-    preview: Arc<Mutex<Option<Preview>>>,
-    /// Latest preview request; older ones are dropped.
-    preview_gen: Arc<AtomicU64>,
+    /// Seek-bar thumbnail strip for the current URL.
+    preview: Mutex<Option<Thumbnails>>,
 }
 
 impl PlayerState {
@@ -281,40 +278,38 @@ pub async fn player_set(
     .map_err(mpv_err)
 }
 
-/// RGB0 pixels (320×180) of the frame near `time` in the playing file.
+/// Nearest ready thumbnail to `time`: 4 bytes (f32 LE, the thumbnail's time) + RGBA
+/// pixels (preview::W × preview::H). Empty when nothing is ready yet. A negative time
+/// just starts the background strip.
 #[tauri::command]
 pub async fn player_preview(state: State<'_, PlayerState>, time: f64) -> Result<tauri::ipc::Response, String> {
     let url = state.url.lock().unwrap().clone();
     if url.is_empty() {
         return Err("nothing playing".into());
     }
-    let my = state.preview_gen.fetch_add(1, Ordering::SeqCst) + 1;
-    let (cell, latest) = (state.preview.clone(), state.preview_gen.clone());
-    let px = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<u8>, String> {
-        let mut p = cell.lock().unwrap();
-        if latest.load(Ordering::SeqCst) != my {
-            return Err("stale".into());
+    let mut cell = state.preview.lock().unwrap();
+    if cell.as_ref().map_or(true, |t| t.url != url) {
+        *cell = Some(Thumbnails::start(&url));
+    }
+    let th = cell.as_ref().unwrap();
+    if th.failed() {
+        return Err("previews unavailable for this stream".into());
+    }
+    Ok(tauri::ipc::Response::new(match th.request(time) {
+        Some((t, px)) => {
+            let mut out = (t as f32).to_le_bytes().to_vec();
+            out.extend_from_slice(&px);
+            out
         }
-        if p.as_ref().map_or(true, |p| p.url != url) {
-            *p = None;
-            *p = Some(Preview::open(&url)?);
-        }
-        if latest.load(Ordering::SeqCst) != my {
-            return Err("stale".into());
-        }
-        p.as_mut().unwrap().frame(time, 320, 180, false)
-    })
-    .await
-    .map_err(err)??;
-    Ok(tauri::ipc::Response::new(px))
+        None => Vec::new(),
+    }))
 }
 
 #[tauri::command]
 pub async fn player_close(app: AppHandle, state: State<'_, PlayerState>) -> Result<(), String> {
     state.url.lock().unwrap().clear();
-    state.preview_gen.fetch_add(1, Ordering::SeqCst);
-    let cell = state.preview.clone();
-    std::thread::spawn(move || drop(cell.lock().unwrap().take()));
+    // Stops the thumbnail worker; it tears down its own mpv + GL context.
+    drop(state.preview.lock().unwrap().take());
     let Some(Session { mpv, surface }) = state.inner.lock().unwrap().take() else {
         return Ok(());
     };
