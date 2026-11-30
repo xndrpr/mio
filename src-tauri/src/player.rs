@@ -12,6 +12,7 @@ use libmpv2::{events::Event, events::PropertyData, Format, Mpv};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use crate::nowplaying;
 use crate::power::NoSleep;
 use crate::video::VideoSurface;
 
@@ -23,6 +24,8 @@ struct Session {
 #[derive(Default)]
 pub struct PlayerState {
     inner: Mutex<Option<Session>>,
+    /// Title/episode shown in the system Now Playing widget.
+    now: Arc<Mutex<nowplaying::Info>>,
 }
 
 impl PlayerState {
@@ -32,7 +35,7 @@ impl PlayerState {
         }
     }
 
-    fn mpv(&self) -> Result<Arc<Mpv>, String> {
+    pub fn mpv(&self) -> Result<Arc<Mpv>, String> {
         self.inner.lock().unwrap().as_ref().map(|s| s.mpv.clone()).ok_or_else(|| "player not running".into())
     }
 }
@@ -81,7 +84,16 @@ fn mpv_err(e: libmpv2::Error) -> String {
     format!("{msg} (mpv {code})")
 }
 
-fn spawn_event_loop(app: AppHandle, mpv: Arc<Mpv>) {
+/// Push the current state to macOS Now Playing (on the main thread).
+fn publish_now_playing(app: &AppHandle, mpv: &Mpv, now: &Arc<Mutex<nowplaying::Info>>, playing: bool) {
+    let mut info = now.lock().unwrap().clone();
+    info.duration = mpv.get_property::<f64>("duration").unwrap_or(0.0);
+    info.elapsed = mpv.get_property::<f64>("time-pos").unwrap_or(0.0);
+    info.playing = playing;
+    let _ = app.run_on_main_thread(move || nowplaying::publish(&info));
+}
+
+fn spawn_event_loop(app: AppHandle, mpv: Arc<Mpv>, now: Arc<Mutex<nowplaying::Info>>) {
     std::thread::Builder::new()
         .name("mio-mpv-events".into())
         .spawn(move || {
@@ -101,6 +113,12 @@ fn spawn_event_loop(app: AppHandle, mpv: Arc<Mpv>) {
                             ("pause", PropertyData::Flag(p)) => {
                                 paused = *p;
                                 no_sleep.set(loaded && !paused);
+                                if loaded {
+                                    publish_now_playing(&app, &mpv, &now, !paused);
+                                }
+                            }
+                            ("duration", PropertyData::Double(_)) if loaded => {
+                                publish_now_playing(&app, &mpv, &now, !paused);
                             }
                             ("eof-reached", PropertyData::Flag(true)) => no_sleep.set(false),
                             _ => {}
@@ -133,6 +151,7 @@ fn spawn_event_loop(app: AppHandle, mpv: Arc<Mpv>) {
                     Ok(Event::FileLoaded) => {
                         loaded = true;
                         no_sleep.set(!paused);
+                        publish_now_playing(&app, &mpv, &now, !paused);
                         emit("file-loaded", true.into());
                     }
                     Ok(Event::EndFile(reason)) => {
@@ -140,11 +159,14 @@ fn spawn_event_loop(app: AppHandle, mpv: Arc<Mpv>) {
                         no_sleep.set(false);
                         emit("end-file", (reason as i64).into());
                     }
+                    // After a seek settles, re-sync the system clock for the widget.
+                    Ok(Event::PlaybackRestart) if loaded => publish_now_playing(&app, &mpv, &now, !paused),
                     Ok(_) => {}
                     Err(e) => emit("error", mpv_err(e).into()),
                 }
             }
             drop(no_sleep);
+            let _ = app.run_on_main_thread(nowplaying::clear);
             // Last reference (render thread already joined): mpv_terminate_destroy runs here.
             drop(mpv);
             emit("closed", true.into());
@@ -158,7 +180,14 @@ pub async fn player_open(
     state: State<'_, PlayerState>,
     url: String,
     start: Option<f64>,
+    title: Option<String>,
+    subtitle: Option<String>,
 ) -> Result<(), String> {
+    {
+        let mut now = state.now.lock().unwrap();
+        now.title = title.unwrap_or_else(|| "Mio".into());
+        now.subtitle = subtitle.unwrap_or_default();
+    }
     let start_opt = start.map(|s| format!("{s}")).unwrap_or_else(|| "none".into());
 
     // Reuse a running instance: just swap the file.
@@ -206,7 +235,7 @@ pub async fn player_open(
     mpv.command("loadfile", &[&url, "replace"]).map_err(mpv_err)?;
 
     *state.inner.lock().unwrap() = Some(Session { mpv: mpv.clone(), surface });
-    spawn_event_loop(app, mpv);
+    spawn_event_loop(app, mpv, state.now.clone());
     Ok(())
 }
 

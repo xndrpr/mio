@@ -25,7 +25,7 @@
     untrack(() => {
       next = null;
       nextDismissed = false;
-      if (u) player.open(u, t);
+      if (u) player.open(u, t, { title, subtitle });
     });
   });
 
@@ -42,9 +42,25 @@
       duration: player.duration,
     });
   }
+  // Commands from the native menu bar / media keys (see +layout.svelte).
+  function onPlayback(e: Event) {
+    const cmd = (e as CustomEvent<string>).detail;
+    poke();
+    if (cmd === "toggle") player.togglePause();
+    else if (cmd === "forward") player.seekBy(10);
+    else if (cmd === "back") player.seekBy(-10);
+    else if (cmd === "volup") player.setVolume(player.volume + 5);
+    else if (cmd === "voldown") player.setVolume(player.volume - 5);
+    else if (cmd === "mute") player.toggleMute();
+    else if (cmd === "next") playNext();
+    else if (cmd === "close") exit();
+  }
+
   onMount(() => {
+    window.addEventListener("mio:playback", onPlayback);
     const t = setInterval(saveProgress, 5000);
     return () => {
+      window.removeEventListener("mio:playback", onPlayback);
       clearInterval(t);
       saveProgress();
     };
@@ -69,6 +85,7 @@
   });
 
   async function playNext() {
+    if (!next && mediaType === "series" && metaId && videoId) next = await nextEpisode(metaId, videoId);
     if (!next) return;
     nextLoading = true;
     saveProgress();
@@ -662,7 +679,7 @@
     position: relative;
     margin-top: 14px;
     padding: 6px 0;
-    cursor: pointer;
+    cursor: default;
   }
   .track {
     position: relative;

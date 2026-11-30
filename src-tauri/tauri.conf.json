@@ -25,7 +25,9 @@
         "trafficLightPosition": {
           "x": 22,
           "y": 34
-        }
+        },
+        "theme": "Dark",
+        "visible": false
       }
     ],
     "security": {

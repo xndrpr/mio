@@ -20,7 +20,8 @@
   --header-left: 100px;
 
   color-scheme: dark;
-  font-family: Inter, -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  /* SF Pro, exactly like native apps (optical sizes are picked automatically). */
+  font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   font-size: 16px;
   letter-spacing: -0.01em;
   color: var(--text);
@@ -59,7 +60,35 @@ a {
 button {
   font: inherit;
   color: inherit;
-  cursor: pointer;
+}
+
+/* Native Mac controls use the arrow cursor, not the web "hand". */
+a,
+button,
+[role="tab"],
+label {
+  cursor: default;
+}
+input,
+textarea {
+  cursor: text;
+}
+
+/* No ghost-image dragging of artwork/links, no tap flashes. */
+img,
+a {
+  -webkit-user-drag: none;
+}
+* {
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Horizontal scrollers keep their overscroll, so they never trigger the
+   two-finger swipe back/forward gesture by accident. */
+.scroller,
+.shelf,
+.seg.scroll {
+  overscroll-behavior-x: contain;
 }
 
 :focus-visible {

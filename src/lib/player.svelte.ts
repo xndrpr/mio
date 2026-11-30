@@ -32,7 +32,7 @@ class Player {
 
   #unlisten: UnlistenFn | null = null;
 
-  async open(url: string, start?: number) {
+  async open(url: string, start?: number, meta: { title?: string; subtitle?: string } = {}) {
     this.reset();
     if (!this.#unlisten) {
       this.#unlisten = await listen<{ name: string; value: unknown }>("mpv", (e) =>
@@ -40,7 +40,12 @@ class Player {
       );
     }
     try {
-      await invoke("player_open", { url, start: start && start > 5 ? start : null });
+      await invoke("player_open", {
+        url,
+        start: start && start > 5 ? start : null,
+        title: meta.title ?? null,
+        subtitle: meta.subtitle ?? null,
+      });
     } catch (e) {
       this.error = String(e);
     }

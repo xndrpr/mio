@@ -8,6 +8,41 @@
   let { children } = $props();
   onMount(() => {
     appWindow.init();
+    if (!("__TAURI_INTERNALS__" in window)) return;
+
+    let unlisten: (() => void)[] = [];
+    (async () => {
+      const { listen } = await import("@tauri-apps/api/event");
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      const win = getCurrentWindow();
+
+      // Native menu bar → app actions.
+      unlisten.push(
+        await listen<string>("menu", ({ payload: id }) => {
+          const onPlayer = page.url.pathname.startsWith("/play");
+          if (id === "settings") goto("/settings");
+          else if (id === "nav.home") goto("/");
+          else if (id === "nav.discover") goto("/discover");
+          else if (id === "nav.library") goto("/library");
+          else if (id === "nav.search") goto("/search");
+          else if (id === "nav.back") history.back();
+          else if (id === "nav.forward") history.forward();
+          else if (id.startsWith("playback.") && onPlayer) {
+            window.dispatchEvent(new CustomEvent("mio:playback", { detail: id.slice(9) }));
+          }
+        }),
+      );
+      // Closing the window hides it: stop playback like the TV app does.
+      unlisten.push(
+        await listen("window-hidden", () => {
+          if (page.url.pathname.startsWith("/play")) window.dispatchEvent(new CustomEvent("mio:playback", { detail: "close" }));
+        }),
+      );
+
+      // Show the window only once the first frame is painted (no blank flash on launch).
+      requestAnimationFrame(() => requestAnimationFrame(() => win.show()));
+    })();
+    return () => unlisten.forEach((u) => u());
   });
 
   // Smooth page-to-page transitions. The player is excluded: it's see-through to the
@@ -29,7 +64,13 @@
     if (page.url.pathname.startsWith("/play")) return; // the player has its own keys
     const t = e.target instanceof Element ? e.target : document.body;
     const typing = !!t.closest("input, textarea, [contenteditable]");
-    if ((e.key === "/" && !typing) || (e.metaKey && e.key === "f")) {
+    const native = "__TAURI_INTERNALS__" in window; // the native menu handles ⌘ shortcuts
+    if (e.key === "/" && !typing) {
+      e.preventDefault();
+      goto("/search");
+    } else if (native) {
+      return;
+    } else if (e.metaKey && e.key === "f") {
       e.preventDefault();
       goto("/search");
     } else if (e.metaKey && e.key === "[") {
@@ -45,6 +86,13 @@
   }
 </script>
 
-<svelte:window onkeydown={onKey} />
+<svelte:window
+  onkeydown={onKey}
+  oncontextmenu={(e) => {
+    // Native apps don't show a browser "Reload / Inspect" menu. Text fields keep theirs (copy/paste).
+    const t = e.target instanceof Element ? e.target : null;
+    if (!t?.closest("input, textarea, [contenteditable]")) e.preventDefault();
+  }}
+/>
 
 {@render children()}
