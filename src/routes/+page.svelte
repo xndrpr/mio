@@ -1,62 +1,99 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
+  import { settings } from "$lib/settings.svelte";
 
-  // Temporary spike screen: paste a direct stream URL (e.g. a TorBox link from AIOStreams).
-  const TEST_URL = "https://test-videos.co.uk/vids/jellyfish/mkv/1080/Jellyfish_1080_10s_30MB.mkv";
-  const saved = localStorage.getItem("mio:spike-url") ?? "";
-  // Drop the old dead test link if it was saved.
-  let url = $state(saved.includes("download.blender.org") ? TEST_URL : saved || TEST_URL);
+  // Temporary entry screen until Discover/Search land (step 3).
+  let input = $state("");
 
-  function play(e: Event) {
+  function open(e: Event) {
     e.preventDefault();
-    if (!url.trim()) return;
-    localStorage.setItem("mio:spike-url", url.trim());
-    goto(`/play?url=${encodeURIComponent(url.trim())}&title=Player%20test`);
+    const m = input.match(/tt\d{5,}/);
+    if (!m) return;
+    goto(`/title/${isSeries ? "series" : "movie"}/${m[0]}`);
   }
+  let isSeries = $state(false);
 </script>
 
-<main data-tauri-drag-region>
-  <h1>Mio</h1>
-  <p>Player test. Paste a direct stream URL — a TorBox link from AIOStreams, or any MKV/MP4.</p>
-  <form onsubmit={play}>
-    <label for="u" class="sr">Stream URL</label>
-    <input id="u" bind:value={url} placeholder="https://…" autocomplete="off" spellcheck="false" />
-    <button class="btn-primary" type="submit">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="#000" aria-hidden="true"><path d="M6 3.5v17l15-8.5z" /></svg>Play
-    </button>
-  </form>
-  <button class="link" onclick={() => (url = TEST_URL)}>
-    Use a public test video
-  </button>
+<main>
+  <header data-tauri-drag-region>
+    <div style="flex: 1" data-tauri-drag-region></div>
+    <a href="/settings" class="icon-btn glass" aria-label="Settings">
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>
+    </a>
+  </header>
+
+  <div class="body">
+    <h1>Mio</h1>
+    {#if !settings.aiostreamsUrl}
+      <a class="notice" href="/settings"><strong>Connect AIOStreams</strong><span>Add your manifest URL to get sources.</span></a>
+    {/if}
+    <p>Discover and Search come next. For now, open a title:</p>
+    <div class="samples">
+      <a class="btn-secondary" href="/title/movie/tt0111161">The Shawshank Redemption</a>
+      <a class="btn-secondary" href="/title/series/tt0903747">Breaking Bad</a>
+    </div>
+    <form onsubmit={open}>
+      <label for="imdb">IMDb ID or link</label>
+      <div class="row">
+        <input id="imdb" bind:value={input} placeholder="tt0133093" autocomplete="off" spellcheck="false" />
+        <label class="check"><input type="checkbox" bind:checked={isSeries} /> Series</label>
+        <button class="btn-primary" type="submit">Open</button>
+      </div>
+    </form>
+  </div>
 </main>
 
 <style>
-  main {
-    min-height: 100vh;
-    box-sizing: border-box;
+  header {
     display: flex;
-    flex-direction: column;
-    justify-content: center;
-    padding: 48px;
-    max-width: 880px;
+    padding: 22px 48px 0 120px;
+  }
+  .body {
+    max-width: 760px;
     margin: 0 auto;
+    padding: 80px 48px;
   }
   h1 {
-    margin: 0;
+    margin: 0 0 20px;
     font-size: 80px;
     font-weight: 800;
     letter-spacing: -0.045em;
   }
   p {
     color: var(--text-2);
-    font-size: 19px;
+    font-size: 17px;
   }
-  form {
+  .samples {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 32px;
+  }
+  .notice {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-bottom: 20px;
+    padding: 20px;
+    border-radius: 18px;
+    background: var(--surface);
+  }
+  .notice span {
+    color: var(--text-2);
+  }
+  label {
+    display: block;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-2);
+    margin-bottom: 8px;
+  }
+  .row {
     display: flex;
     gap: 12px;
-    margin-top: 12px;
+    align-items: center;
   }
-  input {
+  .row input:not([type="checkbox"]) {
     flex: 1;
     height: 52px;
     padding: 0 18px;
@@ -65,27 +102,15 @@
     background: var(--surface);
     color: var(--text);
     font: inherit;
-    font-size: 16px;
     user-select: text;
     -webkit-user-select: text;
   }
-  .link {
-    align-self: flex-start;
-    margin-top: 14px;
-    border: 0;
-    background: none;
-    color: var(--text-2);
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
     font-size: 15px;
-    padding: 0;
-  }
-  .link:hover {
     color: var(--text);
-  }
-  .sr {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
   }
 </style>
