@@ -1,0 +1,22 @@
+/** Cinemeta genres with tile colours from the Lantern design. */
+export const GENRES: { label: string; bg: string }[] = [
+  { label: "Sci-Fi", bg: "linear-gradient(135deg, #2C3E66, #18203A)" },
+  { label: "Drama", bg: "linear-gradient(135deg, #6B3A2E, #2E1914)" },
+  { label: "Thriller", bg: "linear-gradient(135deg, #2F3A3A, #151B1B)" },
+  { label: "Comedy", bg: "linear-gradient(135deg, #7A6224, #3A2E10)" },
+  { label: "Documentary", bg: "linear-gradient(135deg, #2E5A44, #13261C)" },
+  { label: "Animation", bg: "linear-gradient(135deg, #5B3F7A, #241834)" },
+  { label: "Action", bg: "linear-gradient(135deg, #7A2E2E, #2E1212)" },
+  { label: "Crime", bg: "linear-gradient(135deg, #3A3A4A, #16161E)" },
+  { label: "Horror", bg: "linear-gradient(135deg, #4A1F2A, #1A0B10)" },
+  { label: "Romance", bg: "linear-gradient(135deg, #7A3E5A, #2E1622)" },
+  { label: "Adventure", bg: "linear-gradient(135deg, #2E5A6B, #12242C)" },
+  { label: "Fantasy", bg: "linear-gradient(135deg, #4A5A2E, #1C2412)" },
+  { label: "Mystery", bg: "linear-gradient(135deg, #3E3466, #17132A)" },
+  { label: "Family", bg: "linear-gradient(135deg, #6B5A2E, #2A2312)" },
+  { label: "History", bg: "linear-gradient(135deg, #5A4A3A, #221C16)" },
+  { label: "War", bg: "linear-gradient(135deg, #4A4A3A, #1C1C16)" },
+  { label: "Western", bg: "linear-gradient(135deg, #7A4A24, #2E1C0E)" },
+  { label: "Sport", bg: "linear-gradient(135deg, #2E6B4A, #12291C)" },
+  { label: "Biography", bg: "linear-gradient(135deg, #4A3E5A, #1C1722)" },
+];

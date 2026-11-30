@@ -1,10 +1,10 @@
 <script lang="ts">
   import { page } from "$app/state";
-  import { goto } from "$app/navigation";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { getMeta, episodeLabel, type Meta, type MediaType, type Video } from "$lib/cinemeta";
   import { getStreams, type Stream, type Quality } from "$lib/streams";
   import { settings } from "$lib/settings.svelte";
+  import { playStream } from "$lib/play";
 
   const type = $derived(page.params.type as MediaType);
   const id = $derived(page.params.id as string);
@@ -88,9 +88,8 @@
   );
 
   function play(s: Stream) {
-    const q = new URLSearchParams({ url: s.url, title: meta?.name ?? "" });
-    if (subtitleLine) q.set("subtitle", subtitleLine);
-    goto(`/play?${q}`);
+    if (!meta || !streamId) return;
+    playStream(s, { type, metaId: id, videoId: streamId, name: meta.name, subtitle: subtitleLine || undefined });
   }
 
   function pickEpisode(v: Video) {

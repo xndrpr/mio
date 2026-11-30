@@ -1,116 +1,374 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import { goto } from "$app/navigation";
-  import { settings } from "$lib/settings.svelte";
+  import Nav from "$lib/components/Nav.svelte";
+  import Shelf from "$lib/components/Shelf.svelte";
+  import PosterCard from "$lib/components/PosterCard.svelte";
+  import { getCatalog, art, type MetaPreview } from "$lib/cinemeta";
+  import { playBest, posterUrl } from "$lib/play";
+  import { GENRES } from "$lib/genres";
 
-  // Temporary entry screen until Discover/Search land (step 3).
-  let input = $state("");
+  let movies = $state<MetaPreview[]>([]);
+  let series = $state<MetaPreview[]>([]);
+  let error = $state<string | null>(null);
 
-  function open(e: Event) {
-    e.preventDefault();
-    const m = input.match(/tt\d{5,}/);
-    if (!m) return;
-    goto(`/title/${isSeries ? "series" : "movie"}/${m[0]}`);
+  let heroIndex = $state(0);
+  let heroPaused = $state(false);
+  let starting = $state(false);
+
+  const hero = $derived.by(() => {
+    const picks: MetaPreview[] = [];
+    for (let i = 0; i < 4; i++) {
+      if (movies[i]) picks.push(movies[i]);
+      if (series[i] && i < 2) picks.push(series[i]);
+    }
+    return picks.filter((m) => m.background || m.id).slice(0, 6);
+  });
+  const current = $derived(hero[heroIndex] ?? null);
+
+  onMount(() => {
+    Promise.all([getCatalog("movie"), getCatalog("series")])
+      .then(([m, s]) => {
+        movies = m.map((x) => ({ ...x, type: "movie", poster: posterUrl(x.poster) }));
+        series = s.map((x) => ({ ...x, type: "series", poster: posterUrl(x.poster) }));
+      })
+      .catch((e) => (error = String(e)));
+
+    const t = setInterval(() => {
+      if (!heroPaused && hero.length) heroIndex = (heroIndex + 1) % hero.length;
+    }, 9000);
+    return () => clearInterval(t);
+  });
+
+  async function heroPlay() {
+    if (!current) return;
+    if (current.type === "series") {
+      goto(`/title/series/${current.id}`);
+      return;
+    }
+    starting = true;
+    await playBest({ type: "movie", metaId: current.id, videoId: current.id, name: current.name });
+    starting = false;
   }
-  let isSeries = $state(false);
+
+  let logoFailed = $state<Record<string, boolean>>({});
 </script>
 
-<main>
-  <header data-tauri-drag-region>
-    <div style="flex: 1" data-tauri-drag-region></div>
-    <a href="/settings" class="icon-btn glass" aria-label="Settings">
-      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>
-    </a>
-  </header>
+<Nav overlay />
 
-  <div class="body">
-    <h1>Mio</h1>
-    {#if !settings.aiostreamsUrl}
-      <a class="notice" href="/settings"><strong>Connect AIOStreams</strong><span>Add your manifest URL to get sources.</span></a>
-    {/if}
-    <p>Discover and Search come next. For now, open a title:</p>
-    <div class="samples">
-      <a class="btn-secondary" href="/title/movie/tt0111161">The Shawshank Redemption</a>
-      <a class="btn-secondary" href="/title/series/tt0903747">Breaking Bad</a>
-    </div>
-    <form onsubmit={open}>
-      <label for="imdb">IMDb ID or link</label>
-      <div class="row">
-        <input id="imdb" bind:value={input} placeholder="tt0133093" autocomplete="off" spellcheck="false" />
-        <label class="check"><input type="checkbox" bind:checked={isSeries} /> Series</label>
-        <button class="btn-primary" type="submit">Open</button>
+<main>
+  <section class="hero" onmouseenter={() => (heroPaused = true)} onmouseleave={() => (heroPaused = false)} aria-label="Featured">
+    {#each hero as h, i (h.id)}
+      <img
+        class="backdrop" class:shown={i === heroIndex}
+        src={(h.background ?? art("background", h.id)).replace("/medium/", "/large/")}
+        alt="" loading={i === 0 ? "eager" : "lazy"}
+      />
+    {/each}
+    <div class="shade-left"></div>
+    <div class="shade-bottom"></div>
+
+    {#if current}
+      {#key current.id}
+        <div class="hero-body">
+          <div class="eyebrow">{current.type === "series" ? "Series" : "Film"}{current.genres?.[0] ? " · " + current.genres[0] : ""}</div>
+          {#if current.logo && !logoFailed[current.id]}
+            <img class="logo" src={current.logo.replace("/medium/", "/large/")} alt={current.name}
+              onerror={() => (logoFailed = { ...logoFailed, [current.id]: true })} />
+          {:else}
+            <h1>{current.name}</h1>
+          {/if}
+          {#if current.description}<p class="desc">{current.description}</p>{/if}
+          <div class="facts">
+            {#each [current.genres?.slice(0, 2).join(", "), current.releaseInfo, current.runtime, current.imdbRating ? `IMDb ${current.imdbRating}` : ""].filter(Boolean) as f, i (i)}
+              {#if i > 0}<span aria-hidden="true">·</span>{/if}<span>{f}</span>
+            {/each}
+          </div>
+          <div class="actions">
+            <button class="btn-primary" onclick={heroPlay} disabled={starting}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="#000" aria-hidden="true"><path d="M6 3.5v17l15-8.5z" /></svg>
+              {starting ? "Finding a source…" : "Play"}
+            </button>
+            <a class="btn-secondary" href="/title/{current.type}/{current.id}">Details</a>
+          </div>
+        </div>
+      {/key}
+      <div class="dots" role="tablist" aria-label="Featured titles">
+        {#each hero as h, i (h.id)}
+          <button role="tab" aria-selected={i === heroIndex} aria-label={h.name} class:on={i === heroIndex} onclick={() => (heroIndex = i)}></button>
+        {/each}
       </div>
-    </form>
+    {/if}
+  </section>
+
+  {#if error}
+    <p class="error">Couldn't load the catalog: {error}</p>
+  {/if}
+
+  <div class="rows">
+    <Shelf title="Top Films" note="from Cinemeta" seeAll="/discover?type=movie">
+      {#each movies.slice(0, 10) as m, i (m.id)}
+        <PosterCard item={m} rank={i + 1} width={250} />
+      {:else}
+        {#each Array(6) as _, i (i)}<div class="skel poster-skel" style="flex: 0 0 186px"></div>{/each}
+      {/each}
+    </Shelf>
+
+    <Shelf title="Trending Series" seeAll="/discover?type=series">
+      {#each series.slice(0, 14) as s (s.id)}
+        <a class="wide" href="/title/series/{s.id}">
+          <span class="wide-art">
+            <img src={s.background ?? art("background", s.id, "medium")} alt="" loading="lazy" />
+            <span class="wide-shade"></span>
+            <span class="wide-title">{s.name}</span>
+          </span>
+          <span class="wide-meta">{[s.genres?.[0], s.releaseInfo].filter(Boolean).join(" · ")}</span>
+        </a>
+      {:else}
+        {#each Array(4) as _, i (i)}<div class="skel wide-skel"></div>{/each}
+      {/each}
+    </Shelf>
+
+    <Shelf title="Popular Films" seeAll="/discover?type=movie">
+      {#each movies.slice(10, 30) as m (m.id)}
+        <PosterCard item={m} width={180} />
+      {/each}
+    </Shelf>
+
+    <section class="genres">
+      <h2>Browse by Genre</h2>
+      <div class="genre-grid">
+        {#each GENRES.slice(0, 12) as g (g.label)}
+          <a href="/discover?type=movie&genre={encodeURIComponent(g.label)}" style="background: {g.bg}">{g.label}</a>
+        {/each}
+      </div>
+    </section>
   </div>
 </main>
 
 <style>
-  header {
-    display: flex;
-    padding: 22px 48px 0 120px;
+  .hero {
+    position: relative;
+    height: min(780px, 86vh);
+    min-height: 560px;
+    overflow: hidden;
+    background: #0b0e12;
   }
-  .body {
-    max-width: 760px;
-    margin: 0 auto;
-    padding: 80px 48px;
+  .backdrop {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center 25%;
+    opacity: 0;
+    transition: opacity 1s ease;
+  }
+  .backdrop.shown {
+    opacity: 1;
+  }
+  .shade-left {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, rgba(0, 0, 0, 0.78) 0%, rgba(0, 0, 0, 0.35) 38%, rgba(0, 0, 0, 0) 62%);
+  }
+  .shade-bottom {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 340px;
+    background: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.7) 55%, #000 100%);
+  }
+  .hero-body {
+    position: absolute;
+    z-index: 2;
+    left: 48px;
+    bottom: 130px;
+    max-width: 600px;
+    animation: rise 0.6s ease;
+  }
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(10px);
+    }
+  }
+  .eyebrow {
+    font-size: 15px;
+    font-weight: 600;
+    color: rgba(245, 245, 247, 0.8);
   }
   h1 {
-    margin: 0 0 20px;
-    font-size: 80px;
+    margin: 10px 0 0;
     font-weight: 800;
+    font-size: 80px;
+    line-height: 0.95;
     letter-spacing: -0.045em;
   }
-  p {
-    color: var(--text-2);
-    font-size: 17px;
+  .logo {
+    display: block;
+    margin-top: 12px;
+    max-width: 460px;
+    max-height: 150px;
+    object-fit: contain;
+    object-position: left bottom;
   }
-  .samples {
+  .desc {
+    margin: 18px 0 0;
+    font-size: 18px;
+    line-height: 1.45;
+    color: rgba(245, 245, 247, 0.86);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .facts {
     display: flex;
     flex-wrap: wrap;
-    gap: 12px;
-    margin-bottom: 32px;
+    gap: 10px;
+    margin-top: 14px;
+    font-size: 15px;
+    color: rgba(245, 245, 247, 0.75);
   }
-  .notice {
+  .actions {
+    display: flex;
+    gap: 12px;
+    margin-top: 26px;
+  }
+  .btn-primary:disabled {
+    opacity: 0.7;
+  }
+  .dots {
+    position: absolute;
+    z-index: 2;
+    right: 48px;
+    bottom: 136px;
+    display: flex;
+    gap: 8px;
+  }
+  .dots button {
+    width: 8px;
+    height: 8px;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: rgba(245, 245, 247, 0.35);
+    transition: width 0.3s ease, background 0.3s;
+  }
+  .dots button.on {
+    width: 24px;
+    background: var(--text);
+  }
+
+  .rows {
+    position: relative;
+    z-index: 3;
+    margin-top: -90px;
+    padding-bottom: 80px;
+  }
+  .rows > :global(section:first-child) {
+    padding-top: 0;
+  }
+
+  .wide {
+    flex: 0 0 340px;
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    margin-bottom: 20px;
-    padding: 20px;
-    border-radius: 18px;
-    background: var(--surface);
+    gap: 10px;
   }
-  .notice span {
-    color: var(--text-2);
-  }
-  label {
+  .wide-art {
+    position: relative;
     display: block;
-    font-size: 13px;
-    font-weight: 600;
+    height: 191px;
+    border-radius: 14px;
+    overflow: hidden;
+    background: var(--surface-2);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+    transition: transform 0.2s ease, box-shadow 0.2s ease;
+  }
+  .wide:hover .wide-art {
+    transform: translateY(-4px);
+    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85), 0 16px 36px rgba(0, 0, 0, 0.6);
+  }
+  .wide-art img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .wide-shade {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(180deg, rgba(0, 0, 0, 0) 40%, rgba(0, 0, 0, 0.75) 100%);
+  }
+  .wide-title {
+    position: absolute;
+    left: 14px;
+    right: 14px;
+    bottom: 12px;
+    font-weight: 800;
+    font-size: 22px;
+    letter-spacing: -0.035em;
+    line-height: 1.05;
+  }
+  .wide-meta {
+    font-size: 14px;
     color: var(--text-2);
-    margin-bottom: 8px;
   }
-  .row {
-    display: flex;
-    gap: 12px;
-    align-items: center;
+
+  .genres {
+    padding: 48px 48px 0;
   }
-  .row input:not([type="checkbox"]) {
-    flex: 1;
-    height: 52px;
-    padding: 0 18px;
-    border-radius: 12px;
-    border: 1px solid var(--line);
-    background: var(--surface);
-    color: var(--text);
-    font: inherit;
-    user-select: text;
-    -webkit-user-select: text;
-  }
-  .check {
-    display: flex;
-    align-items: center;
-    gap: 6px;
+  .genres h2 {
     margin: 0;
-    font-size: 15px;
-    color: var(--text);
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  .genre-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: 16px;
+    margin-top: 14px;
+  }
+  .genre-grid a {
+    display: flex;
+    align-items: flex-end;
+    height: 112px;
+    padding: 16px;
+    box-sizing: border-box;
+    border-radius: 14px;
+    font-weight: 700;
+    font-size: 20px;
+    letter-spacing: -0.02em;
+    transition: transform 0.2s ease;
+  }
+  .genre-grid a:hover {
+    transform: translateY(-3px);
+  }
+
+  .skel {
+    border-radius: 12px;
+    background: linear-gradient(90deg, var(--surface) 0%, var(--surface-2) 50%, var(--surface) 100%);
+    background-size: 200% 100%;
+    animation: shimmer 1.2s linear infinite;
+  }
+  .poster-skel {
+    height: 279px;
+  }
+  .wide-skel {
+    flex: 0 0 340px;
+    height: 191px;
+  }
+  @keyframes shimmer {
+    to {
+      background-position: -200% 0;
+    }
+  }
+  .error {
+    padding: 0 48px;
+    color: #ffb4a8;
   }
 </style>
