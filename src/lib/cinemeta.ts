@@ -55,7 +55,12 @@ async function get<T>(path: string): Promise<T> {
   return cache.get(path) as Promise<T>;
 }
 
+/** Metadata for any title: IMDb ids from Cinemeta, everything else (kitsu:…) from the addon. */
 export async function getMeta(type: MediaType, id: string): Promise<Meta> {
+  if (!isImdb(id)) {
+    const { addonMeta } = await import("./addon");
+    return addonMeta(type, id);
+  }
   const { meta } = await get<{ meta: Meta }>(`/meta/${type}/${id}.json`);
   return meta;
 }
@@ -72,6 +77,8 @@ export async function getCatalog(
   const { metas } = await get<{ metas: MetaPreview[] }>(path);
   return metas ?? [];
 }
+
+export const isImdb = (id: string) => /^tt\d+/.test(id);
 
 /** Larger artwork than Cinemeta's defaults. */
 export function art(kind: "poster" | "background" | "logo", id: string, size: "small" | "medium" | "large" = "large") {

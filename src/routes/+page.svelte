@@ -8,10 +8,21 @@
   import { getCatalog, art, type MetaPreview } from "$lib/cinemeta";
   import { playBest, posterUrl } from "$lib/play";
   import { GENRES } from "$lib/genres";
+  import { animeCatalogs, browsable, addonCatalog, shortName } from "$lib/addon";
   import { fade } from "$lib/fade";
 
   let movies = $state<MetaPreview[]>([]);
   let series = $state<MetaPreview[]>([]);
+
+  // Anime from the AIOStreams manifest (e.g. Anime Kitsu "Trending"), when available.
+  let anime = $state<MetaPreview[]>([]);
+  let animeTitle = $state("Anime");
+  animeCatalogs().then(async (cats) => {
+    const c = browsable(cats)[0];
+    if (!c) return;
+    animeTitle = `${shortName(c)} Anime`;
+    anime = await addonCatalog(c).catch(() => []);
+  });
   let error = $state<string | null>(null);
 
   let heroIndex = $state(0);
@@ -141,6 +152,14 @@
       <Shelf title="My List" seeAll="/library">
         {#each library.list.slice(0, 20) as item (item.id)}
           <PosterCard {item} width={180} />
+        {/each}
+      </Shelf>
+    {/if}
+
+    {#if anime.length}
+      <Shelf title={animeTitle} seeAll="/discover?type=anime">
+        {#each anime.slice(0, 20) as a (a.id)}
+          <PosterCard item={a} width={180} />
         {/each}
       </Shelf>
     {/if}

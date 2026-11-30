@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { art } from "$lib/cinemeta";
+  import { art, getMeta, isImdb } from "$lib/cinemeta";
   import { library, type Progress } from "$lib/library.svelte";
   import { playBest } from "$lib/play";
   import { formatTime } from "$lib/player.svelte";
@@ -7,6 +7,20 @@
 
   let { p }: { p: Progress } = $props();
   let busy = $state(false);
+
+  // IMDb titles have artwork by id; anime (kitsu:…) carries its own art in its metadata.
+  let bg = $state("");
+  $effect(() => {
+    const { metaId, type } = p;
+    if (isImdb(metaId)) {
+      bg = art("background", metaId, "medium");
+      return;
+    }
+    bg = "";
+    getMeta(type, metaId)
+      .then((m) => (bg = m.background ?? m.poster ?? ""))
+      .catch(() => {});
+  });
 
   const pct = $derived(p.duration ? Math.min(1, p.time / p.duration) : 0);
   const label = $derived(p.subtitle ?? "Film");
@@ -29,7 +43,7 @@
 <div class="card">
   <button class="art-btn" onclick={go} disabled={busy} aria-label="{p.upNext ? 'Play' : 'Resume'} {p.name} {label}">
    <span class="art lift">
-    <img src={art("background", p.metaId, "medium")} alt="" loading="lazy" use:fade />
+    {#if bg}<img src={bg} alt="" loading="lazy" use:fade />{/if}
     <span class="shade"></span>
     <span class="title">{p.name}</span>
     {#if busy}<span class="busy">Finding a source…</span>{/if}

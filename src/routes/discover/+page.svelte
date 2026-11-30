@@ -7,10 +7,17 @@
   import { getCatalog, type MediaType, type MetaPreview } from "$lib/cinemeta";
   import { posterUrl } from "$lib/play";
   import { GENRES } from "$lib/genres";
+  import { animeCatalogs, browsable, addonCatalog, genresOf, shortName, type Catalog } from "$lib/addon";
 
   type Sort = "top" | "imdbRating" | "year";
+  type Kind = MediaType | "anime";
 
-  const type = $derived((page.url.searchParams.get("type") as MediaType) || "movie");
+  const type = $derived((page.url.searchParams.get("type") as Kind) || "movie");
+  // Anime lists come from the AIOStreams manifest (e.g. Anime Kitsu).
+  let animeCats = $state<Catalog[]>([]);
+  animeCatalogs().then((c) => (animeCats = browsable(c)));
+  const catId = $derived(page.url.searchParams.get("cat") ?? "");
+  const animeCat = $derived(animeCats.find((c) => c.id === catId) ?? animeCats[0]);
   const sort = $derived((page.url.searchParams.get("sort") as Sort) || "top");
   const genre = $derived(page.url.searchParams.get("genre") ?? "");
 
@@ -23,10 +30,11 @@
   let sentinel = $state<HTMLDivElement>();
   let gen = 0;
 
-  function setParam(next: Partial<{ type: string; sort: string; genre: string }>) {
-    const q = new URLSearchParams({ type, sort, genre, ...next });
+  function setParam(next: Partial<{ type: string; sort: string; genre: string; cat: string }>) {
+    const q = new URLSearchParams({ type, sort, genre, cat: catId, ...next });
     if (!q.get("genre")) q.delete("genre");
     if (q.get("sort") === "top") q.delete("sort");
+    if (!q.get("cat") || q.get("type") !== "anime") q.delete("cat");
     goto(`/discover?${q}`, { replaceState: true, keepFocus: true, noScroll: true });
   }
 
@@ -35,11 +43,17 @@
     loading = true;
     const myGen = gen;
     try {
-      const g = sort === "year" ? genre || YEARS[0] : genre || undefined;
-      const batch = await getCatalog(type, sort, { genre: g, skip: items.length || undefined });
+      let batch: MetaPreview[];
+      if (type === "anime") {
+        if (!animeCat) return; // catalogs not loaded yet; the reset effect re-runs when they are
+        batch = await addonCatalog(animeCat, { genre: genre || undefined, skip: items.length || undefined });
+      } else {
+        const g = sort === "year" ? genre || YEARS[0] : genre || undefined;
+        batch = (await getCatalog(type, sort, { genre: g, skip: items.length || undefined })).map((b) => ({ ...b, type }));
+      }
       if (myGen !== gen) return;
       const seen = new Set(items.map((i) => i.id));
-      const fresh = batch.filter((b) => !seen.has(b.id)).map((b) => ({ ...b, type, poster: posterUrl(b.poster) }));
+      const fresh = batch.filter((b) => !seen.has(b.id)).map((b) => ({ ...b, poster: posterUrl(b.poster) }));
       items = [...items, ...fresh];
       if (batch.length < 20 || !fresh.length) done = true;
     } catch (e) {
@@ -51,7 +65,7 @@
 
   // Reset whenever filters change.
   $effect(() => {
-    void [type, sort, genre];
+    void [type, sort, genre, animeCat?.id];
     gen++;
     items = [];
     done = false;
@@ -68,7 +82,9 @@
     return () => io.disconnect();
   });
 
-  const genreOptions = $derived(sort === "year" ? YEARS : GENRES.map((g) => g.label));
+  const genreOptions = $derived(
+    type === "anime" ? genresOf(animeCat) : sort === "year" ? YEARS : GENRES.map((g) => g.label),
+  );
 </script>
 
 <main>
@@ -77,16 +93,31 @@
   <div class="bar">
     <Segmented
       label="Type" value={type}
-      items={[{ value: "movie", label: "Films" }, { value: "series", label: "Series" }]}
-      onchange={(v) => setParam({ type: v, genre: sort === "year" ? genre : "" })}
+      items={[
+        { value: "movie", label: "Films" },
+        { value: "series", label: "Series" },
+        ...(animeCats.length ? [{ value: "anime", label: "Anime" }] : []),
+      ]}
+      onchange={(v) => setParam({ type: v, sort: "top", genre: v !== "anime" && sort === "year" ? genre : "", cat: "" })}
     />
-    <Segmented
-      label="List" value={sort}
-      items={[{ value: "top", label: "Popular" }, { value: "imdbRating", label: "Top Rated" }, { value: "year", label: "By Year" }]}
-      onchange={(v) => setParam({ sort: v, genre: v === "year" ? YEARS[0] : "" })}
-    />
+    {#if type === "anime"}
+      {#if animeCats.length > 1}
+        <Segmented
+          label="List" value={animeCat?.id}
+          items={animeCats.map((c) => ({ value: c.id, label: shortName(c) }))}
+          onchange={(v) => setParam({ cat: v, genre: "" })}
+        />
+      {/if}
+    {:else}
+      <Segmented
+        label="List" value={sort}
+        items={[{ value: "top", label: "Popular" }, { value: "imdbRating", label: "Top Rated" }, { value: "year", label: "By Year" }]}
+        onchange={(v) => setParam({ sort: v, genre: v === "year" ? YEARS[0] : "" })}
+      />
+    {/if}
   </div>
 
+  {#if genreOptions.length}
   <div class="chips">
     <Segmented
       variant="chips" size="sm" scroll label="Genre"
@@ -95,6 +126,7 @@
       onchange={(v) => setParam({ genre: v })}
     />
   </div>
+  {/if}
 
   {#if error}
     <p class="msg">Couldn't load this list. {error}</p>

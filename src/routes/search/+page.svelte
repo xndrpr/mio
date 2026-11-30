@@ -3,15 +3,22 @@
   import { goto } from "$app/navigation";
   import PosterCard from "$lib/components/PosterCard.svelte";
   import Segmented from "$lib/components/Segmented.svelte";
-  import { getCatalog, art, type MetaPreview } from "$lib/cinemeta";
+  import { getCatalog, art, isImdb, type MetaPreview } from "$lib/cinemeta";
   import { posterUrl } from "$lib/play";
+  import { animeCatalogs, searchable, addonCatalog, type Catalog } from "$lib/addon";
 
-  type Chip = "All" | "Films" | "Series";
+  type Chip = "All" | "Films" | "Series" | "Anime";
+
+  // Anime search comes from the AIOStreams manifest (e.g. Anime Kitsu), when it has one.
+  let animeSearch = $state<Catalog | undefined>();
+  animeCatalogs().then((c) => (animeSearch = searchable(c)));
+  const chips = $derived<Chip[]>(animeSearch ? ["All", "Films", "Series", "Anime"] : ["All", "Films", "Series"]);
 
   let query = $state(page.url.searchParams.get("q") ?? "");
   let chip = $state<Chip>("All");
   let films = $state<MetaPreview[]>([]);
   let series = $state<MetaPreview[]>([]);
+  let anime = $state<MetaPreview[]>([]);
   let loading = $state(false);
   let searched = $state("");
   let input: HTMLInputElement;
@@ -21,10 +28,12 @@
 
   $effect(() => {
     const q = query.trim();
+    void animeSearch; // re-run once the manifest's anime search is known
     clearTimeout(timer);
     if (q.length < 2) {
       films = [];
       series = [];
+      anime = [];
       searched = "";
       loading = false;
       return;
@@ -36,11 +45,13 @@
   async function run(q: string) {
     const my = ++gen;
     goto(`/search?q=${encodeURIComponent(q)}`, { replaceState: true, keepFocus: true, noScroll: true });
-    const [m, s] = await Promise.all([
+    const [m, s, a] = await Promise.all([
       getCatalog("movie", "top", { search: q }).catch(() => []),
       getCatalog("series", "top", { search: q }).catch(() => []),
+      animeSearch ? addonCatalog(animeSearch, { search: q }).catch(() => []) : Promise.resolve([]),
     ]);
     if (my !== gen) return;
+    anime = a;
     films = m.map((x) => ({ ...x, type: "movie", poster: posterUrl(x.poster) }));
     series = s.map((x) => ({ ...x, type: "series", poster: posterUrl(x.poster) }));
     searched = q;
@@ -49,7 +60,11 @@
 
   /** Best overall hit: an exact-ish name match wins, else the first film/series by popularity. */
   const top = $derived.by(() => {
-    const pool = chip === "Films" ? films : chip === "Series" ? series : [...films.slice(0, 5), ...series.slice(0, 5)];
+    const pool =
+      chip === "Films" ? films
+      : chip === "Series" ? series
+      : chip === "Anime" ? anime
+      : [...films.slice(0, 5), ...series.slice(0, 5), ...anime.slice(0, 5)];
     if (!pool.length) return null;
     const q = searched.toLowerCase();
     return pool.find((p) => p.name.toLowerCase() === q) ?? pool.find((p) => p.name.toLowerCase().startsWith(q)) ?? pool[0];
@@ -57,8 +72,9 @@
 
   const sections = $derived(
     [
-      chip !== "Series" ? { title: "Films", items: films.filter((f) => f.id !== top?.id) } : null,
-      chip !== "Films" ? { title: "Series", items: series.filter((f) => f.id !== top?.id) } : null,
+      chip === "All" || chip === "Films" ? { title: "Films", items: films.filter((f) => f.id !== top?.id) } : null,
+      chip === "All" || chip === "Series" ? { title: "Series", items: series.filter((f) => f.id !== top?.id) } : null,
+      chip === "All" || chip === "Anime" ? { title: "Anime", items: anime.filter((f) => f.id !== top?.id) } : null,
     ].filter((s): s is { title: string; items: MetaPreview[] } => !!s && s.items.length > 0),
   );
 
@@ -72,7 +88,7 @@
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#8E8E93" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
     <span class="sr">Search</span>
     <input
-      id="q" bind:this={input} bind:value={query} placeholder="Films and series"
+      id="q" bind:this={input} bind:value={query} placeholder={animeSearch ? "Films, series and anime" : "Films and series"}
       autocomplete="off" spellcheck="false"
       onkeydown={(e) => e.key === "Enter" && top && goto(`/title/${top.type}/${top.id}`)}
     />
@@ -86,11 +102,11 @@
   <div class="chips">
     <Segmented
       variant="chips" size="sm" label="Filter" value={chip}
-      items={(["All", "Films", "Series"] as Chip[]).map((c) => ({ value: c, label: c }))}
+      items={chips.map((c) => ({ value: c, label: c }))}
       onchange={(v) => (chip = v)}
     />
     <div style="flex: 1"></div>
-    {#if searched && !loading}<span class="count">{films.length + series.length} results</span>{/if}
+    {#if searched && !loading}<span class="count">{films.length + series.length + anime.length} results</span>{/if}
     {#if loading}<span class="count">Searching…</span>{/if}
   </div>
 
@@ -98,7 +114,7 @@
     <h2>Top Result</h2>
     <a class="top" href="/title/{top.type}/{top.id}">
       <span class="top-art">
-        <img src={top.background ?? art("background", top.id, "medium")} alt="" />
+        <img src={top.background ?? (isImdb(top.id) ? art("background", top.id, "medium") : top.poster)} alt="" />
       </span>
       <span class="top-text">
         <span class="top-k">{top.type === "series" ? "Series" : "Film"}{top.genres?.[0] ? " · " + top.genres[0] : ""}</span>
@@ -124,7 +140,7 @@
     </section>
   {/each}
 
-  {#if searched && !loading && !films.length && !series.length}
+  {#if searched && !loading && !films.length && !series.length && !anime.length}
     <p class="empty">No results for “{searched}”.</p>
   {:else if !query}
     <p class="empty">Search films and series by title.</p>
