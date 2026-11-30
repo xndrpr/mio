@@ -539,7 +539,8 @@
     background: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.75) 60%, #000 100%);
   }
   .back {
-    position: fixed;
+    /* Scrolls away with the hero, so it never sits on top of page content. */
+    position: absolute;
     z-index: 30;
     --size: 32px;
     left: calc((var(--lights-left) + var(--lights-right)) / 2 - var(--size) / 2);

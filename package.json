@@ -1,7 +1,15 @@
 {
   "name": "mio",
   "version": "0.1.0",
-  "description": "",
+  "private": true,
+  "description": "A lean, native-feeling macOS player for films, series and anime — Tauri + Svelte + libmpv, streams via AIOStreams",
+  "author": "xndrpr",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/xndrpr/mio.git"
+  },
+  "homepage": "https://github.com/xndrpr/mio",
   "type": "module",
   "scripts": {
     "dev": "vite dev",
@@ -13,7 +21,6 @@
     "tauri": "tauri",
     "build:mac": "./scripts/build-macos.sh"
   },
-  "license": "MIT",
   "dependencies": {
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-opener": "^2"
