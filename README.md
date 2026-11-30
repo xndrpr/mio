@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <sub><b>Stre</b>mio − <b>Stre</b> = <b>Mio</b>. Same idea, less baggage.</sub>
+  <sub><del>Stre</del>mio = <b>Mio</b>. Same idea, less baggage.</sub>
 </p>
 
 <p align="center">
