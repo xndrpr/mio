@@ -14,7 +14,7 @@ projects below, which keep their own licenses.
 | [FFmpeg](https://ffmpeg.org) | GPL-2.0-or-later (built with x264/x265) | https://ffmpeg.org/download.html |
 | [libplacebo](https://code.videolan.org/videolan/libplacebo) | LGPL-2.1-or-later | https://code.videolan.org/videolan/libplacebo |
 | x264, x265 | GPL-2.0-or-later | https://www.videolan.org/developers/ |
-| libass, HarfBuzz, FreeType, and other mpv/FFmpeg dependencies | various (LGPL, MIT, BSD, FTL, ISC…) | see each Homebrew formula |
+| libass, HarfBuzz, FreeType, and other mpv/FFmpeg dependencies | various (LGPL, MIT, BSD, FTL, ISC…) | prebuilt by the [IINA](https://github.com/iina/iina) project; see each upstream project |
 
 Because GPL libraries are linked into the distributed app, binary builds of Mio
 are covered by the GPL (version 3 or later, given the Apache-2.0 Rust

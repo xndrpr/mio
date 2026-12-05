@@ -64,7 +64,7 @@ The whole app is a ~29 MB DMG.
 
 Mio currently targets **macOS on Apple Silicon** and is built from source. See below.
 
-Builds are ad-hoc signed (not notarized). The first time you open one, right-click **Mio.app → Open**.
+Builds run on macOS 12 or later and are ad-hoc signed (not notarized). The first time you open one, right-click **Mio.app → Open**, or run `xattr -dr com.apple.quarantine /Applications/Mio.app`.
 
 ## Setup
 
@@ -80,7 +80,7 @@ If a title shows no sources, turn off *hide errors* in your AIOStreams configura
 Requirements: macOS 13+, Node 20+, Rust (stable) and Homebrew.
 
 ```bash
-brew install mpv dylibbundler rustup
+brew install mpv rustup
 rustup default stable          # rustup from Homebrew is keg-only:
 export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
 
@@ -89,7 +89,7 @@ npm run tauri dev              # run in development
 npm run build:mac              # standalone Mio.app + Mio.dmg in src-tauri/target/release/bundle/
 ```
 
-`npm run build:mac` bundles libmpv and its dependencies into `Mio.app/Contents/Frameworks`, so the app runs without Homebrew.
+`npm run build:mac` bundles libmpv and its dependencies into `Mio.app/Contents/Frameworks`, so the app runs without Homebrew. It uses the prebuilt libmpv/FFmpeg dylibs published by [IINA](https://iina.io) (built for macOS 12+), which `scripts/fetch-libmpv.sh` downloads into `src-tauri/libmpv/`. Homebrew's mpv is built for your own macOS version, so an app bundling it won't launch on older ones. Without `src-tauri/libmpv/`, development builds fall back to Homebrew's libmpv.
 
 ## Shortcuts
 
