@@ -4,7 +4,10 @@
   import { goto } from "$app/navigation";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { player, formatTime, trackLabel } from "$lib/player.svelte";
-  import { invoke } from "@tauri-apps/api/core";
+  import Atmosphere from "$lib/components/Atmosphere.svelte";
+  import AtmosphereMenu from "$lib/components/AtmosphereMenu.svelte";
+  import { settings } from "$lib/settings.svelte";
+  import { Channel, invoke } from "@tauri-apps/api/core";
   import { library, nextEpisode, WATCHED } from "$lib/library.svelte";
   import { playBest } from "$lib/play";
   import type { MediaType } from "$lib/cinemeta";
@@ -20,7 +23,9 @@
   const metaId = $derived(params.get("meta") ?? "");
   const videoId = $derived(params.get("video") ?? "");
   const rid = $derived(params.get("rid") ?? "");
+  const source = $derived(params.get("source") ?? "");
   const lang = $derived(params.get("lang") ?? "");
+  const alang = $derived(LANG_CODES[lang] ?? (/^[A-Z]{2,3}$/.test(lang) ? lang.toLowerCase() : undefined));
 
   // Once the real tracks are known, remember this release's audio languages for the sources list.
   $effect(() => {
@@ -34,9 +39,10 @@
     const u = url;
     const t = Number(params.get("t") ?? 0);
     untrack(() => {
+      recovery = null;
       next = null;
       nextDismissed = false;
-      if (u) player.open(u, t, { title, subtitle, alang: LANG_CODES[lang] });
+      if (u) player.open(u, t, { title, subtitle, alang });
     });
   });
 
@@ -48,82 +54,106 @@
   }
 
   // ---- seek-bar previews ----
-  // Rust keeps a thumbnail strip (GPU-rendered, filled in the background). Each request
-  // returns the nearest ready frame instantly; we keep asking while hovering so the exact
-  // frame replaces it as soon as it's rendered.
+  // One bounded strip per file. Once a slot has arrived, hovering it is a
+  // synchronous canvas draw with no native round trip or timer.
+  let scrub = $state<number | null>(null); // 0..1 while hovering/dragging the bar
   const TW = 256, TH = 144;
+  const slots = $derived(Math.min(240, Math.ceil(player.duration / 6)));
+  const hoverSlot = $derived(scrub === null || !slots ? null : Math.min(slots - 1, Math.round(scrub * slots)));
   let thumbCanvas = $state<HTMLCanvasElement>();
+  let haloCanvas = $state<HTMLCanvasElement>();
   let thumbReady = $state(false);
   let thumbAvailable = $state(true);
-  let hoverTime = -1;
-  let shownTime = -1;
-  let thumbTimer: ReturnType<typeof setTimeout>;
-  let inflight = false;
+  let channelId = $state<number>();
+  let frames = $state.raw(new Map<number, ImageData>());
+  let shown: ImageData | undefined;
 
-  $effect(() => {
-    void url;
-    thumbReady = false;
-    thumbAvailable = true;
-    shownTime = -1;
-  });
-
-  // Warm the strip a few seconds into playback, so it's mostly ready before the first hover.
-  $effect(() => {
-    if (!player.loaded) return;
-    const t = setTimeout(() => invoke("player_preview", { time: -1 }).catch(() => (thumbAvailable = false)), 4000);
-    return () => clearTimeout(t);
-  });
-
-  $effect(() => {
-    if (scrub === null || !player.duration || !player.loaded) {
-      hoverTime = -1;
-      clearTimeout(thumbTimer);
-      return;
-    }
-    hoverTime = scrub * player.duration;
-    untrack(() => fetchThumb());
-  });
-
-  async function fetchThumb() {
-    if (inflight || hoverTime < 0 || !thumbAvailable) return;
-    inflight = true;
-    const want = hoverTime;
-    try {
-      const buf = await invoke<ArrayBuffer>("player_preview", { time: want });
-      if (buf.byteLength > 4) {
-        const t = new DataView(buf, 0, 4).getFloat32(0, true);
-        if (t !== shownTime) {
-          const img = new ImageData(new Uint8ClampedArray(buf, 4, TW * TH * 4), TW, TH);
-          thumbCanvas?.getContext("2d")?.putImageData(img, 0, 0);
-          shownTime = t;
-          thumbReady = true;
+  function drawPreview(slot: number, canvas: HTMLCanvasElement) {
+    let nearest = frames.get(slot);
+    if (!nearest) {
+      let distance = Infinity;
+      for (const [i, frame] of frames) {
+        if (Math.abs(i - slot) < distance) {
+          distance = Math.abs(i - slot);
+          nearest = frame;
         }
       }
-    } catch {
-      thumbAvailable = false; // e.g. a stream that can't be sampled
-    } finally {
-      inflight = false;
     }
-    // Still hovering and not exact yet (or the pointer moved): ask again shortly.
-    if (hoverTime >= 0 && (Math.abs(shownTime - hoverTime) > Math.max(8, player.duration / 240) || hoverTime !== want)) {
-      clearTimeout(thumbTimer);
-      thumbTimer = setTimeout(fetchThumb, 140);
-    }
+    if (!nearest || nearest === shown) return;
+    canvas.getContext("2d")?.putImageData(nearest, 0, 0);
+    // A tiny copy casts the preview's own colours, using only already-decoded pixels.
+    haloCanvas?.getContext("2d")?.drawImage(canvas, 0, 0, 24, 14);
+    shown = nearest;
+    thumbReady = true;
   }
+
+  $effect(() => {
+    const sourceUrl = url;
+    channelId = undefined;
+    thumbAvailable = true;
+    thumbReady = false;
+    shown = undefined;
+    const strip = new Map<number, ImageData>();
+    frames = strip;
+    if (!player.loaded || !slots || !sourceUrl) return;
+    let active = true;
+    const channel = new Channel<ArrayBuffer>((buf) => {
+      if (!active) return;
+      if (buf.byteLength !== 4 + TW * TH * 4) {
+        thumbAvailable = strip.size > 0;
+        return;
+      }
+      const slot = new DataView(buf).getUint32(0, true);
+      strip.set(slot, new ImageData(new Uint8ClampedArray(buf, 4), TW, TH));
+      if (hoverSlot !== null && thumbCanvas) drawPreview(hoverSlot, thumbCanvas);
+    });
+    invoke("player_previews", { url: sourceUrl, slots, frames: channel })
+      .then(() => { if (active) channelId = channel.id; })
+      .catch(() => { if (active) thumbAvailable = false; });
+    return () => {
+      active = false;
+      strip.clear();
+    };
+  });
+
+  $effect(() => {
+    if (hoverSlot === null || !thumbCanvas) {
+      // The tooltip destroys its canvas on leave, even when the next slot is identical.
+      shown = undefined;
+      thumbReady = false;
+      return;
+    }
+    drawPreview(hoverSlot, thumbCanvas);
+  });
+
+  // Only nudge the worker for missing slots, or when playback needs bandwidth.
+  const ahead = $derived(player.cacheEnd - player.time >= Math.min(30, player.duration - player.time - 1));
+  const wanted = $derived(hoverSlot !== null && !frames.has(hoverSlot) ? hoverSlot : null);
+  $effect(() => {
+    if (channelId === undefined || !thumbAvailable) return;
+    void invoke("player_preview", { id: channelId, slot: wanted, buffering: player.buffering, ahead }).catch(() => {});
+  });
 
   // ---- progress ----
   function saveProgress() {
     if (!metaId || !videoId || !player.loaded || !player.duration) return;
+    const language = languageName(player.audioTracks.find((t) => t.selected)?.lang) || lang || undefined;
     library.save({
       videoId,
       metaId,
       type: mediaType,
       name: title,
       subtitle: subtitle || undefined,
+      stream: rid && source ? { id: rid, summary: source, language } : undefined,
       time: player.time,
       duration: player.duration,
     });
   }
+  // Remember a successful choice even if the user quits before the first progress tick.
+  $effect(() => {
+    if (player.loaded && player.duration >= 60) untrack(saveProgress);
+  });
+
   // Commands from the native menu bar / media keys (see +layout.svelte).
   function onPlayback(e: Event) {
     const cmd = (e as CustomEvent<string>).detail;
@@ -179,29 +209,84 @@
     if (!ok) player.close();
   }
 
-  let controlsVisible = $state(true);
+  let recentlyActive = $state(true);
   let menuOpen = $state(false);
-  let hideTimer: ReturnType<typeof setTimeout>;
-  let scrub = $state<number | null>(null); // 0..1 while hovering/dragging the bar
+  let atmosphereOpen = $state(false);
   let dragging = $state(false);
+  const visible = $derived(recentlyActive || player.paused || atmosphereOpen || menuOpen || dragging);
+  const lit = $derived(settings.atmosphere !== "classic");
+  let hideTimer: ReturnType<typeof setTimeout>;
   let bar: HTMLDivElement;
 
   const progress = $derived(player.duration ? player.time / player.duration : 0);
-  const buffered = $derived(player.duration ? Math.min(1, (player.time + player.cached) / player.duration) : 0);
-  const showSpinner = $derived(!player.error && (!player.loaded || player.buffering || player.seeking));
+  const position = $derived((dragging && scrub !== null ? scrub : progress) * 100);
+  const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+  let endsAt = $state("");
+  $effect(() => {
+    if (!visible || !player.loaded || !player.duration || player.ended || player.error || player.seeking) {
+      endsAt = "";
+      return;
+    }
+    const update = () => {
+      endsAt = clock.format(Date.now() + Math.max(0, player.duration - player.time) * 1000);
+    };
+    // Refresh even during a long pause, and immediately after a seek.
+    untrack(update);
+    const timer = setInterval(update, 10000);
+    return () => clearInterval(timer);
+  });
+  const buffered = $derived(player.duration ? Math.min(1, Math.max(0, player.cacheEnd) / player.duration) : 0);
+  // Give mpv a chance to reconnect before reloading the same file. Re-arm
+  // only after playback advances so a broken source cannot loop on reload.
+  let recovery = $state<{ position: number } | null>(null);
+  let stalled = $state(false);
+  const earlyEnd = $derived(player.ended && player.duration - player.time > 5);
+  $effect(() => {
+    stalled = false;
+    if (player.error || !/^https?:/i.test(url)) return;
+    if (!player.loaded) {
+      if (!recovery) return;
+      const timeout = setTimeout(() => (stalled = true), 25000);
+      return () => clearTimeout(timeout);
+    }
+    if (!earlyEnd && (player.ended || (player.paused && !player.seeking))) return;
+    const position = player.time;
+    if (recovery && position - recovery.position >= 30 && !player.seeking && !player.buffering) {
+      recovery = null;
+    }
+    const timer = setTimeout(() => {
+      if (!recovery && (!player.paused || earlyEnd)) void retryStream();
+      else stalled = true;
+    }, 8000);
+    return () => clearTimeout(timer);
+  });
 
-  function poke() {
-    controlsVisible = true;
-    clearTimeout(hideTimer);
-    hideTimer = setTimeout(() => {
-      if (!menuOpen && !dragging && !player.paused) controlsVisible = false;
-    }, 2800);
+  async function retryStream() {
+    const resume = player.time;
+    recovery = { position: resume };
+    stalled = false;
+    saveProgress();
+    await player.open(url, resume, { title, subtitle, alang, restoreTracks: true });
+    if (!player.error) await player.set("pause", false);
   }
 
-  async function exit() {
+  const showSpinner = $derived(!stalled && !player.error && (!player.loaded || player.buffering || player.seeking));
+
+  function poke() {
+    recentlyActive = true;
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(() => (recentlyActive = false), 2800);
+  }
+
+  async function exit(chooseStream = false) {
+    saveProgress();
     const win = getCurrentWindow();
     if (await win.isFullscreen()) await win.setFullscreen(false);
     await player.close();
+    if (chooseStream && metaId && videoId) {
+      await goto(`/title/${mediaType}/${metaId}?video=${encodeURIComponent(videoId)}&streams=all`, { replaceState: true });
+      return;
+    }
     history.length > 1 ? history.back() : goto("/");
   }
 
@@ -227,13 +312,23 @@
     dragging = false;
   }
 
+  function dismissMenuOutside(e: MouseEvent) {
+    if (!menuOpen || !(e.target instanceof Element)) return;
+    if (e.target.closest(".menu, [aria-controls='track-menu']")) return;
+    menuOpen = false;
+    poke();
+  }
+
   function onKey(e: KeyboardEvent) {
     poke();
+    if (atmosphereOpen || e.defaultPrevented) return;
     if (e.metaKey || e.ctrlKey) return;
     // Let focused controls handle their own keys (no double toggles / slider fights).
     const t = e.target instanceof Element ? e.target : document.body;
     if (t.closest("input, textarea") || (t.closest("button") && (e.key === " " || e.key === "Enter"))) return;
-    switch (e.key) {
+    // Keep letter shortcuts on the same physical keys across input languages.
+    const key = ["KeyF", "KeyK", "KeyM"].includes(e.code) ? e.code.slice(3).toLowerCase() : e.key;
+    switch (key) {
       case " ":
       case "k":
         e.preventDefault();
@@ -257,7 +352,7 @@
         player.toggleMute();
         break;
       case "f":
-        toggleFullscreen();
+        if (!e.repeat) toggleFullscreen();
         break;
       case "Escape":
         if (menuOpen) menuOpen = false;
@@ -277,36 +372,46 @@
   });
 </script>
 
-<svelte:window onkeydown={onKey} />
+<svelte:window onkeydown={onKey} onclick={dismissMenuOutside} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class="stage"
-  class:idle={!controlsVisible}
+  class:idle={!visible}
+  class:lit
   onpointermove={poke}
-  ondblclick={toggleFullscreen}
+  ondblclick={(e) => { if (e.target instanceof Element && !e.target.closest(".atmosphere")) toggleFullscreen(); }}
 >
   <!-- Click-to-pause surface (behind the controls) -->
-  <button class="surface" aria-label={player.paused ? "Play" : "Pause"} onclick={() => { player.togglePause(); poke(); }}></button>
+  <button class="surface" aria-label={player.paused ? "Play" : "Pause"} onclick={() => { if (!menuOpen && !atmosphereOpen) player.togglePause(); poke(); }}></button>
 
   {#if showSpinner}
     <div class="spinner" aria-label="Loading" transition:fade={{ duration: 200 }}></div>
   {/if}
 
-  {#if player.error}
+  {#if stalled || player.error}
     <div class="error glass" in:scale={{ start: 0.94, duration: 260, easing: cubicOut }}>
-      <strong>Couldn't play this source</strong>
-      <span>{player.error}</span>
-      <button class="btn-secondary" onclick={exit}>Choose another source</button>
+      {#if player.error}
+        <strong>Couldn't play this source</strong>
+        <span>{player.error}</span>
+      {:else}
+        <strong>Playback stalled</strong>
+      {/if}
+      <button class="btn-secondary" onclick={retryStream}>Retry stream</button>
+      <button class="btn-secondary" onclick={() => exit(true)}>Choose another stream</button>
     </div>
   {/if}
 
-  <div class="chrome" class:hidden={!controlsVisible}>
+  {#if player.paused && player.loaded && !player.error && !stalled}
+    <Atmosphere paused />
+  {/if}
+
+  <div class="chrome" class:hidden={!visible}>
     <div class="shade-top"></div>
     <div class="shade-bottom"></div>
 
     <div class="top" data-tauri-drag-region>
-      <button class="icon-btn glass" aria-label="Close player" onclick={exit}>
+      <button class="icon-btn glass" aria-label="Close player" onclick={() => exit()}>
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
       </button>
       <div style="flex: 1" data-tauri-drag-region></div>
@@ -324,6 +429,7 @@
           oninput={(e) => { player.setVolume(+e.currentTarget.value); if (player.muted) player.toggleMute(); }}
         />
       </div>
+      <AtmosphereMenu bind:open={atmosphereOpen} onclose={poke} />
       <button class="icon-btn glass" aria-label="Toggle full screen" onclick={toggleFullscreen}>
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
       </button>
@@ -331,7 +437,10 @@
 
     <div class="transport">
       <button class="round sm" aria-label="Back 10 seconds" onclick={() => player.seekBy(-10)}>
-        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7" /><path d="M3 4v5h5" /></svg>
+        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 12a9 9 0 1 0 3-6.7L3.5 8M3.5 3.5V8H8" />
+          <text x="12" y="15.5" text-anchor="middle" fill="currentColor" stroke="none" font-size="8" font-weight="700">10</text>
+        </svg>
       </button>
       <button class="round lg" aria-label={player.paused ? "Play" : "Pause"} onclick={player.togglePause}>
         {#if player.paused}
@@ -341,12 +450,15 @@
         {/if}
       </button>
       <button class="round sm" aria-label="Forward 10 seconds" onclick={() => player.seekBy(10)}>
-        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7" /><path d="M21 4v5h-5" /></svg>
+        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 12a9 9 0 1 1-3-6.7L20.5 8M20.5 3.5V8H16" />
+          <text x="12" y="15.5" text-anchor="middle" fill="currentColor" stroke="none" font-size="8" font-weight="700">10</text>
+        </svg>
       </button>
     </div>
 
     {#if menuOpen}
-      <div class="menu" role="dialog" aria-label="Audio and subtitles" transition:scale={{ start: 0.94, duration: 220, easing: cubicOut }} use:revealSelected>
+      <div id="track-menu" class="menu" role="dialog" aria-label="Audio and subtitles" transition:scale={{ start: 0.94, duration: 220, easing: cubicOut }} use:revealSelected>
         <section class="col">
           <div class="menu-h">Audio <span class="menu-n">{player.audioTracks.length}</span></div>
           <div class="col-list">
@@ -391,10 +503,16 @@
         <div class="titles">
           {#if subtitle}<div class="eyebrow">{subtitle}</div>{/if}
           <div class="title">{title}</div>
+          {#if source}
+            <div class="playing-source">
+              <span>{source}</span>
+              <button onclick={() => exit(true)}>Change stream</button>
+            </div>
+          {/if}
         </div>
         <button
           class="icon-btn glass" class:active={menuOpen}
-          aria-label="Audio and subtitles" aria-expanded={menuOpen}
+          aria-label="Audio and subtitles" aria-controls="track-menu" aria-expanded={menuOpen}
           onclick={() => (menuOpen = !menuOpen)}
         >
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
@@ -425,11 +543,15 @@
       >
         <div class="track">
           <div class="buffered" style="width: {buffered * 100}%"></div>
-          <div class="played" style="width: {(dragging && scrub !== null ? scrub : progress) * 100}%"></div>
+          <div class="played" style="width: {position}%"></div>
         </div>
+        {#if lit && player.duration}
+          <div class="spark" style="left: {position}%"></div>
+        {/if}
         {#if scrub !== null && player.duration}
           <div class="tip" style="left: clamp(104px, {scrub * 100}%, calc(100% - 104px))">
             <div class="thumb" class:ready={thumbReady} class:off={!thumbAvailable}>
+              <canvas class="halo" bind:this={haloCanvas} width="24" height="14" aria-hidden="true"></canvas>
               <canvas bind:this={thumbCanvas} width="256" height="144"></canvas>
             </div>
             <span class="tip-time">{formatTime(scrub * player.duration)}</span>
@@ -438,6 +560,14 @@
       </div>
       <div class="times">
         <span>{formatTime(player.time)}</span>
+        {#if endsAt}
+          <span class="finish">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" /><path d="M12 6v6l4 2" />
+            </svg>
+            Ends at {endsAt}
+          </span>
+        {/if}
         <span>−{formatTime(player.duration - player.time)}</span>
       </div>
     </div>
@@ -491,9 +621,15 @@
     height: 300px;
     background: linear-gradient(0deg, rgba(0, 0, 0, 0.8), rgba(0, 0, 0, 0));
   }
+  .lit .shade-bottom {
+    background:
+      radial-gradient(ellipse 66% 70% at 26% 120%, rgba(var(--glow), 0.32), transparent),
+      linear-gradient(0deg, rgba(0, 0, 0, 0.85), transparent);
+  }
 
   .top {
     position: absolute;
+    z-index: 1;
     top: var(--header-top);
     height: var(--control);
     left: 0;
@@ -528,7 +664,7 @@
     width: 110px;
     height: 5px;
     border-radius: 3px;
-    background: linear-gradient(90deg, var(--text) var(--v), rgba(255, 255, 255, 0.3) var(--v));
+    background: linear-gradient(90deg, var(--highlight) var(--v), rgba(255, 255, 255, 0.3) var(--v));
     margin: 0;
   }
   input[type="range"]::-webkit-slider-thumb {
@@ -577,6 +713,24 @@
   .round.lg {
     width: 96px;
     height: 96px;
+  }
+  .lit .round {
+    background: var(--glass);
+    box-shadow: inset 0 1px 1px #ffffff38, inset 0 0 0 1px #ffffff14, 0 6px 18px #0003;
+  }
+  .lit .round:hover {
+    background: var(--glass-strong);
+  }
+  .lit .round.lg {
+    color: var(--highlight);
+    background-image: radial-gradient(ellipse at 50% 110%, rgba(var(--glow), 0.36), transparent 84%);
+    box-shadow: inset 0 1px 1px #ffffff55, inset 0 0 0 1px rgba(var(--glow), 0.44),
+      0 2px 20px rgba(var(--glow), 0.28), 0 4px 72px rgba(var(--glow), 0.33);
+    transition: transform 0.15s ease, background-color .25s, box-shadow .4s;
+  }
+  .lit .round.lg:hover {
+    box-shadow: inset 0 0 0 1px var(--highlight), 0 0 30px rgba(var(--glow), 0.45),
+      0 4px 86px rgba(var(--glow), 0.5);
   }
 
   .spinner {
@@ -744,6 +898,29 @@
     font-weight: 600;
     color: rgba(245, 245, 247, 0.75);
   }
+  .playing-source {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 3px;
+    color: rgba(245, 245, 247, 0.8);
+    font-size: 14px;
+    white-space: nowrap;
+  }
+  .playing-source span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .playing-source button {
+    color: var(--text);
+    font-weight: 600;
+    padding: 4px 0;
+    border: 0;
+    background: none;
+  }
+  .playing-source button:hover {
+    text-decoration: underline;
+  }
   .title {
     font-size: 28px;
     font-weight: 700;
@@ -848,7 +1025,22 @@
     background: rgba(255, 255, 255, 0.28);
   }
   .played {
+    background: linear-gradient(90deg, var(--accent), var(--highlight));
+  }
+  .spark {
+    position: absolute;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
     background: var(--text);
+    box-shadow: 0 0 6px var(--accent), 0 0 18px 4px rgba(var(--glow), 0.8);
+    pointer-events: none;
+    transition: transform 0.18s var(--spring);
+  }
+  .bar:hover .spark {
+    transform: translate(-50%, -50%) scale(1.35);
   }
   .tip {
     position: absolute;
@@ -861,10 +1053,10 @@
     pointer-events: none;
   }
   .thumb {
+    position: relative;
     width: 208px;
     height: 117px;
     border-radius: 10px;
-    overflow: hidden;
     background: rgba(28, 28, 30, 0.9);
     box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85), 0 14px 34px rgba(0, 0, 0, 0.6);
   }
@@ -872,14 +1064,24 @@
     display: none;
   }
   .thumb canvas {
+    border-radius: inherit;
     width: 100%;
     height: 100%;
     display: block;
     opacity: 0;
-    transition: opacity 0.2s ease;
   }
   .thumb.ready canvas {
     opacity: 1;
+  }
+  .thumb .halo {
+    display: none;
+  }
+  .lit .thumb.ready .halo {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    filter: blur(19px) saturate(1.65) brightness(1.4);
   }
   .tip-time {
     padding: 4px 10px;
@@ -891,6 +1093,7 @@
     white-space: nowrap;
   }
   .times {
+    position: relative;
     display: flex;
     justify-content: space-between;
     margin-top: 6px;
@@ -898,5 +1101,14 @@
     font-weight: 500;
     font-variant-numeric: tabular-nums;
     color: rgba(245, 245, 247, 0.8);
+  }
+  .finish {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--highlight);
   }
 </style>

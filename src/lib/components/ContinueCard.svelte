@@ -58,6 +58,9 @@
   <a class="meta" href="/title/{p.type}/{p.metaId}">
     <span class="ep">{label}</span>
     <span class="left">{right}</span>
+    {#if p.stream && !p.upNext}
+      <span class="last">Last played · {p.stream.summary}{p.stream.language ? " · " + p.stream.language : ""}</span>
+    {/if}
   </a>
 </div>
 
@@ -128,7 +131,7 @@
     display: block;
     height: 4px;
     border-radius: 2px;
-    background: var(--text);
+    background: var(--accent);
   }
   .x {
     position: absolute;
@@ -151,9 +154,9 @@
     opacity: 1;
   }
   .meta {
-    display: flex;
-    justify-content: space-between;
-    gap: 12px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 12px;
     font-size: 15px;
   }
   .ep {
@@ -162,8 +165,15 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .last {
+    grid-column: 1 / -1;
+    font-size: 13px;
+    color: var(--text-2);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .left {
-    flex: 0 0 auto;
     color: var(--text-2);
   }
 </style>

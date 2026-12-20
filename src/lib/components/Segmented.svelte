@@ -1,5 +1,5 @@
 <script lang="ts" generics="T extends string | number">
-  import { tick } from "svelte";
+  import { untrack } from "svelte";
   /**
    * Segmented control / chip row with a white indicator that slides to the active item.
    * variant: "glass" (nav bar), "solid" (filled track), "chips" (bare row, can wrap or scroll).
@@ -42,7 +42,9 @@
     ind = { x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight, show: true };
     if (scroll) {
       const left = el.offsetLeft - root.clientWidth / 2 + el.offsetWidth / 2;
-      root.scrollTo({ left, behavior: animate ? "smooth" : "instant" });
+      if (el.offsetLeft < root.scrollLeft || el.offsetLeft + el.offsetWidth > root.scrollLeft + root.clientWidth) {
+        root.scrollTo({ left, behavior: animate ? "smooth" : "instant" });
+      }
     }
   }
 
@@ -50,11 +52,9 @@
   $effect(() => {
     void value;
     void items.map((i) => i.label).join();
-    tick().then(() => {
-      measure();
-      // Only animate after the first placement, so it doesn't fly in from the left.
-      if (!animate) setTimeout(() => (animate = true), 50);
-    });
+    untrack(measure);
+    const frame = requestAnimationFrame(() => (animate = true));
+    return () => cancelAnimationFrame(frame);
   });
 
   $effect(() => {
@@ -121,6 +121,7 @@
   .seg.scroll {
     flex-wrap: nowrap;
     overflow-x: auto;
+    overflow-y: hidden;
     scrollbar-width: none;
   }
   .seg.scroll::-webkit-scrollbar {
@@ -133,15 +134,15 @@
     top: 0;
     z-index: 0;
     border-radius: 999px;
-    background: var(--text);
+    background: linear-gradient(160deg, var(--text), var(--highlight));
     box-shadow: 0 2px 12px rgba(0, 0, 0, 0.25);
     pointer-events: none;
   }
   .ind.animate {
     transition:
-      transform 0.42s var(--spring),
-      width 0.42s var(--spring),
-      height 0.42s var(--spring),
+      transform 0.19s var(--ease-out),
+      width 0.19s var(--ease-out),
+      height 0.19s var(--ease-out),
       opacity 0.2s ease;
   }
 
@@ -156,10 +157,10 @@
     border-radius: 999px;
     background: transparent;
     color: var(--text);
-    font-weight: 500;
+    font-weight: 600;
     white-space: nowrap;
     transition:
-      color 0.25s ease,
+      color 0.12s ease,
       background 0.2s ease,
       transform 0.15s ease;
   }
@@ -194,7 +195,6 @@
   }
   .item[data-active="true"] {
     color: #000;
-    font-weight: 600;
   }
   .chips .item[data-active="true"] {
     background: transparent;

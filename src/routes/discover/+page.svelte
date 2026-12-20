@@ -65,7 +65,7 @@
 
   // Reset whenever filters change.
   $effect(() => {
-    void [type, sort, genre, animeCat?.id];
+    void [type, sort, genre, type === "anime" && animeCat?.id];
     gen++;
     items = [];
     done = false;

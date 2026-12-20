@@ -47,7 +47,7 @@
   </button>
 
   {#if open}
-    <div class="pop" role="listbox" aria-label={label} transition:scale={{ start: 0.94, duration: 180, easing: cubicOut }}>
+    <div class="pop" role="listbox" aria-label={label} transition:scale={{ start: 0.94, duration: 100, easing: cubicOut }}>
       <button class="opt" role="option" aria-selected={!active} class:sel={!active} onclick={() => pick("Any")}>
         <span class="check">{!active ? "✓" : ""}</span><span class="grow">{anyLabel}</span>
       </button>

@@ -3,11 +3,9 @@
 //! A worker thread owns a second, silent mpv instance on the same stream and renders
 //! frames through the libmpv **OpenGL** render API into an offscreen framebuffer — the
 //! same GPU path as the main player, so Dolby Vision / HDR colours are correct and
-//! decoding uses VideoToolbox. Once started it fills a thumbnail strip in the background
-//! (coarse → fine, gently paced); a hover request jumps the queue. `request()` always
-//! answers immediately with the nearest thumbnail that's ready.
+//! decoding uses VideoToolbox. Each slot is delivered once to the webview, which
+//! owns the pixel cache. Pointer motion only needs IPC when a slot is missing.
 
-use std::collections::HashMap;
 use std::ffi::{c_char, c_void, CString};
 use std::ptr;
 use std::sync::{Arc, Condvar, Mutex};
@@ -19,7 +17,7 @@ use libmpv2_sys as sys;
 pub const W: i32 = 256;
 pub const H: i32 = 144;
 /// Upper bound on thumbnails per file (memory: 256×144×4 ≈ 147 KB each).
-const MAX_THUMBS: f64 = 240.0;
+pub const MAX_THUMBS: u32 = 240;
 
 // ---- Minimal CGL / GL bindings (OpenGL.framework is linked in build.rs) ----
 unsafe extern "C" {
@@ -37,7 +35,6 @@ unsafe extern "C" {
     fn glFramebufferTexture2D(target: u32, attach: u32, textarget: u32, tex: u32, level: i32);
     fn glCheckFramebufferStatus(target: u32) -> u32;
     fn glReadPixels(x: i32, y: i32, w: i32, h: i32, fmt: u32, ty: u32, data: *mut c_void);
-    fn glFinish();
     fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
 }
 const GL_FRAMEBUFFER: u32 = 0x8D40;
@@ -108,8 +105,12 @@ impl Renderer {
                 i.set_option("pause", "yes")?;
                 i.set_option("keep-open", "always")?;
                 i.set_option("hr-seek", "no")?; // nearest keyframe: one GOP per thumbnail
-                i.set_option("cache", "yes")?;
-                i.set_option("demuxer-max-bytes", "24MiB")?;
+                // A paused random-access decoder should never fill a playback buffer
+                // on every HTTP range seek. Leave bandwidth to the main player.
+                i.set_option("cache", "no")?;
+                i.set_option("stream-buffer-size", "64KiB")?;
+                i.set_option("demuxer-max-bytes", "1MiB")?;
+                i.set_option("vd-lavc-threads", 1i64)?;
                 i.set_option("demuxer-readahead-secs", 0i64)?;
                 i.set_option("ytdl", "no")?;
                 i.set_option("osd-level", 0i64)?;
@@ -143,6 +144,8 @@ impl Renderer {
             let r = Renderer { cgl, fbo, rctx, mpv };
             r.mpv.command("loadfile", &[url, "replace"]).map_err(|e| e.to_string())?;
             r.wait(Duration::from_secs(25), |e| matches!(e, Event::FileLoaded))?;
+            // Consume the initial frame and restart before issuing any seeks.
+            r.wait_for_frame(false)?;
             Ok(r)
         }
     }
@@ -164,20 +167,50 @@ impl Renderer {
         self.mpv.get_property::<f64>("duration").unwrap_or(0.0)
     }
 
-    /// RGBA, top row first.
+    /// Four bytes reserved for the slot, then RGBA, top row first.
     fn frame(&mut self, time: f64) -> Result<Vec<u8>, String> {
         self.mpv
             .command("seek", &[&format!("{time:.2}"), "absolute+keyframes"])
             .map_err(|e| e.to_string())?;
-        self.wait(Duration::from_secs(12), |e| matches!(e, Event::PlaybackRestart))?;
-        let deadline = Instant::now() + Duration::from_secs(2);
-        loop {
-            let flags = unsafe { sys::mpv_render_context_update(self.rctx) };
-            if flags & sys::mpv_render_update_flag_MPV_RENDER_UPDATE_FRAME as u64 != 0 || Instant::now() > deadline {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
+        self.wait_for_frame(true)?;
+        // Reserve a four-byte slot prefix for the binary channel. glReadPixels
+        // already synchronizes the readback, so no extra GPU fence is needed.
+        let mut packet = vec![0u8; 4 + (W * H * 4) as usize];
+        unsafe {
+            glBindFramebuffer(GL_FRAMEBUFFER, self.fbo);
+            glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, packet[4..].as_mut_ptr().cast());
         }
+        Ok(packet)
+    }
+
+    // mpv can wait for the renderer before reporting PlaybackRestart. Service
+    // redraws while waiting and pair the restart with this seek, not the last one.
+    fn wait_for_frame(&self, seek: bool) -> Result<(), String> {
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let mut started = !seek;
+        let mut rendered = false;
+        let mut restarted = false;
+        while Instant::now() < deadline {
+            match self.mpv.wait_event(0.002) {
+                Some(Ok(Event::Seek)) => started = true,
+                Some(Ok(Event::PlaybackRestart)) if started => restarted = true,
+                Some(Ok(Event::EndFile(_) | Event::Shutdown)) => return Err("stream ended".into()),
+                Some(Err(e)) => return Err(e.to_string()),
+                _ => {}
+            }
+            let flags = unsafe { sys::mpv_render_context_update(self.rctx) };
+            if flags & sys::mpv_render_update_flag_MPV_RENDER_UPDATE_FRAME as u64 != 0 {
+                self.draw()?;
+                rendered = started;
+            }
+            if restarted && rendered {
+                return Ok(());
+            }
+        }
+        Err("thumbnail timed out".into())
+    }
+
+    fn draw(&self) -> Result<(), String> {
         let mut fbo = sys::mpv_opengl_fbo { fbo: self.fbo as i32, w: W, h: H, internal_format: 0 };
         let mut flip: i32 = 0; // FBO read back with glReadPixels → rows come out top-first
         let mut rp = [
@@ -191,16 +224,10 @@ impl Renderer {
             },
             sys::mpv_render_param { type_: 0, data: ptr::null_mut() },
         ];
-        let mut px = vec![0u8; (W * H * 4) as usize];
-        unsafe {
-            if sys::mpv_render_context_render(self.rctx, rp.as_mut_ptr()) < 0 {
-                return Err("render failed".into());
-            }
-            glBindFramebuffer(GL_FRAMEBUFFER, self.fbo);
-            glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, px.as_mut_ptr() as *mut c_void);
-            glFinish();
+        if unsafe { sys::mpv_render_context_render(self.rctx, rp.as_mut_ptr()) } < 0 {
+            return Err("render failed".into());
         }
-        Ok(px)
+        Ok(())
     }
 }
 
@@ -215,146 +242,129 @@ impl Drop for Renderer {
     }
 }
 
-// ---- Shared state between the worker and requests ----
-
 #[derive(Default)]
 struct Shared {
     stop: bool,
-    failed: bool,
-    /// Seconds per thumbnail slot (0 until the file is loaded).
-    step: f64,
-    thumbs: HashMap<u32, Vec<u8>>,
-    /// Most recent hover, in seconds.
-    want: Option<f64>,
-    /// Background fill order (slot indices), coarse to fine.
-    order: Vec<u32>,
-    next: usize,
+    buffering: bool,
+    ahead: bool,
+    // One replaceable request, so fast scrubbing can't build a queue of old seeks.
+    want: Option<u32>,
 }
+
+type Control = Arc<(Mutex<Shared>, Condvar)>;
 
 pub struct Thumbnails {
-    pub url: String,
-    shared: Arc<(Mutex<Shared>, Condvar)>,
-}
-
-fn coarse_to_fine(n: u32) -> Vec<u32> {
-    let mut seen = vec![false; n as usize];
-    let mut out = Vec::with_capacity(n as usize);
-    for d in [32u32, 16, 8, 4, 2, 1] {
-        for i in (0..n).step_by(d as usize) {
-            if !seen[i as usize] {
-                seen[i as usize] = true;
-                out.push(i);
-            }
-        }
-    }
-    out
+    pub id: u32,
+    shared: Control,
 }
 
 impl Thumbnails {
-    pub fn start(url: &str) -> Self {
-        let shared = Arc::new((Mutex::new(Shared::default()), Condvar::new()));
-        let s = shared.clone();
-        let u = url.to_string();
+    pub fn start(
+        url: String,
+        id: u32,
+        slots: u32,
+        send: impl Fn(Vec<u8>) -> bool + Send + 'static,
+    ) -> Result<Self, String> {
+        let shared = Control::default();
+        let control = shared.clone();
         std::thread::Builder::new()
             .name("mio-thumbnails".into())
-            .spawn(move || worker(&u, s))
-            .expect("spawn thumbnail worker");
-        Thumbnails { url: url.to_string(), shared }
+            .spawn(move || {
+                if let Err(e) = worker(&url, slots, &control, &send) {
+                    eprintln!("[mio] thumbnails unavailable: {e}");
+                    send(Vec::new());
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(Self { id, shared })
     }
 
-    /// Nearest ready thumbnail to `time` as (slot time, RGBA); also prioritises `time`.
-    /// A negative time only asks (no hover), e.g. to warm the strip up.
-    pub fn request(&self, time: f64) -> Option<(f64, Vec<u8>)> {
+    pub fn request(&self, slot: Option<u32>, buffering: bool, ahead: bool) {
         let (lock, cv) = &*self.shared;
         let mut s = lock.lock().unwrap();
-        if time >= 0.0 {
-            s.want = Some(time);
-            cv.notify_all();
-        }
-        if s.step <= 0.0 || s.thumbs.is_empty() || time < 0.0 {
-            return None;
-        }
-        let slot = (time / s.step).round() as i64;
-        let best = s.thumbs.keys().min_by_key(|k| (**k as i64 - slot).abs())?;
-        Some((*best as f64 * s.step, s.thumbs[best].clone()))
-    }
-
-    pub fn failed(&self) -> bool {
-        self.shared.0.lock().unwrap().failed
-    }
-
-    fn ready(&self) -> usize {
-        self.shared.0.lock().unwrap().thumbs.len()
-    }
-
-    pub fn stop(&self) {
-        let (lock, cv) = &*self.shared;
-        lock.lock().unwrap().stop = true;
-        cv.notify_all();
+        s.want = slot;
+        s.buffering = buffering;
+        s.ahead = ahead;
+        cv.notify_one();
     }
 }
 
 impl Drop for Thumbnails {
     fn drop(&mut self) {
-        self.stop();
+        let (lock, cv) = &*self.shared;
+        lock.lock().unwrap().stop = true;
+        cv.notify_one();
     }
 }
 
-fn worker(url: &str, shared: Arc<(Mutex<Shared>, Condvar)>) {
-    let (lock, cv) = &*shared;
-    let mut r = match Renderer::open(url) {
-        Ok(r) => r,
-        Err(e) => {
-            eprintln!("[mio] thumbnails unavailable: {e}");
-            lock.lock().unwrap().failed = true;
-            return;
-        }
-    };
-    {
-        let dur = r.duration();
-        let mut s = lock.lock().unwrap();
-        s.step = (dur / MAX_THUMBS).max(6.0);
-        let n = if dur > 0.0 { (dur / s.step).floor() as u32 + 1 } else { 0 };
-        s.order = coarse_to_fine(n);
+/// Cover the entire timeline early, then repeatedly halve the gaps.
+fn coarse_to_fine(n: u32) -> Vec<u32> {
+    let mut order = Vec::with_capacity(n as usize);
+    if n > 0 {
+        order.push(0);
     }
+    let mut stride = n.next_power_of_two() / 2;
+    while stride > 0 {
+        order.extend((stride..n).step_by(2 * stride as usize));
+        stride /= 2;
+    }
+    order
+}
 
+fn worker(url: &str, slots: u32, shared: &Control, send: &impl Fn(Vec<u8>) -> bool) -> Result<(), String> {
+    let mut renderer = Renderer::open(url)?;
+    let dur = renderer.duration();
+    if !dur.is_finite() || dur <= 0.0 {
+        return Err("no video duration".into());
+    }
+    let step = dur / slots as f64;
+    let mut order = coarse_to_fine(slots).into_iter();
+    let mut ready = vec![false; slots as usize];
+    let mut completed = 0;
+    let mut failures = 0;
+    let remote = url.starts_with("http:") || url.starts_with("https:");
+    let (lock, cv) = &**shared;
     loop {
-        // Next job: the hovered slot first, otherwise the background order.
-        let (slot, step, from_hover) = {
-            let mut s = lock.lock().unwrap();
-            loop {
-                if s.stop {
-                    return;
-                }
-                if let Some(t) = s.want.take() {
-                    let slot = (t / s.step).round() as u32;
-                    if !s.thumbs.contains_key(&slot) {
-                        break (slot, s.step, true);
-                    }
-                }
-                while s.next < s.order.len() && s.thumbs.contains_key(&s.order[s.next]) {
-                    s.next += 1;
-                }
-                if s.next < s.order.len() {
-                    let slot = s.order[s.next];
-                    s.next += 1;
-                    break (slot, s.step, false);
-                }
-                s = cv.wait(s).unwrap();
-            }
-        };
-        // Slot 0 is usually a black/logo frame; nudge it in a little.
-        let t = if slot == 0 { step.min(4.0) } else { slot as f64 * step };
-        match r.frame(t) {
-            Ok(px) => {
-                lock.lock().unwrap().thumbs.insert(slot, px);
-            }
-            Err(e) => eprintln!("[mio] thumbnail at {t:.0}s failed: {e}"),
-        }
-        if !from_hover {
-            // Background fill is gentle: leave bandwidth to the movie, but wake early for a hover.
+        let slot = {
             let s = lock.lock().unwrap();
-            let _ = cv.wait_timeout_while(s, Duration::from_millis(350), |s| s.want.is_none() && !s.stop);
+            let mut s = cv.wait_while(s, |s| s.buffering && !s.stop).unwrap();
+            if s.stop {
+                return Ok(());
+            }
+            let missing = |&i: &u32| i < slots && !ready[i as usize];
+            let Some(slot) = s.want.take().filter(missing).or_else(|| order.find(missing)) else {
+                return Ok(());
+            };
+            slot
+        };
+        let time = if slot == 0 { (step * 0.5).min(4.0) } else { slot as f64 * step };
+        match renderer.frame(time) {
+            Ok(mut packet) => {
+                if lock.lock().unwrap().stop {
+                    return Ok(());
+                }
+                packet[..4].copy_from_slice(&slot.to_le_bytes());
+                if !send(packet) {
+                    return Ok(());
+                }
+                ready[slot as usize] = true;
+                completed += 1;
+                failures = 0;
+            }
+            Err(e) => {
+                failures += 1;
+                if failures >= 3 {
+                    return Err(e);
+                }
+            }
+        }
+        // After the first overview, pace network reads while the movie builds
+        // its buffer. A hover or a healthy playback buffer lifts the delay.
+        if remote && completed >= 8 && completed < slots {
+            let s = lock.lock().unwrap();
+            let _ = cv.wait_timeout_while(s, Duration::from_millis(180), |s| {
+                !s.stop && !s.ahead && s.want.is_none()
+            });
         }
     }
 }
@@ -363,53 +373,62 @@ fn worker(url: &str, shared: Arc<(Mutex<Shared>, Condvar)>) {
 mod tests {
     use super::*;
 
-    const CLIP: &str = "https://test-videos.co.uk/vids/jellyfish/mkv/1080/Jellyfish_1080_10s_30MB.mkv";
-
     #[test]
     fn coarse_to_fine_covers_every_slot_once() {
-        let o = coarse_to_fine(100);
-        assert_eq!(o.len(), 100);
-        let mut s = o.clone();
-        s.sort();
-        s.dedup();
-        assert_eq!(s.len(), 100);
-        assert_eq!(&o[..4], &[0, 32, 64, 96]);
+        for n in 1..=MAX_THUMBS {
+            let mut order = coarse_to_fine(n);
+            assert_eq!(order[0], 0);
+            order.sort_unstable();
+            assert_eq!(order, (0..n).collect::<Vec<_>>());
+        }
+        assert_eq!(&coarse_to_fine(240)[..4], &[0, 128, 64, 192]);
     }
 
-    /// Needs network: `cargo test --lib preview -- --include-ignored --nocapture`
+    #[test]
+    fn latest_hover_wins_and_drop_signals_stop() {
+        let shared = Control::default();
+        let th = Thumbnails { id: 1, shared: shared.clone() };
+        th.request(Some(3), false, true);
+        th.request(Some(11), true, false);
+        {
+            let state = shared.0.lock().unwrap();
+            assert_eq!(state.want, Some(11));
+            assert!(state.buffering);
+            assert!(!state.ahead);
+        }
+        th.request(None, true, false);
+        assert_eq!(shared.0.lock().unwrap().want, None);
+        drop(th);
+        assert!(shared.0.lock().unwrap().stop);
+    }
+
+    /// Set MIO_PREVIEW_CLIP to a seekable video with motion (file or HTTP URL).
+    /// Run cargo test --lib preview -- --include-ignored --nocapture.
     #[test]
     #[ignore]
     fn renders_real_frames_on_the_gpu() {
-        let t = Instant::now();
-        let mut r = Renderer::open(CLIP).expect("open");
-        println!("opened in {:?}", t.elapsed());
-        let t = Instant::now();
-        let px = r.frame(5.0).expect("frame");
-        println!("frame in {:?}", t.elapsed());
-        assert_eq!(px.len(), (W * H * 4) as usize);
-        let lit = px.chunks(4).filter(|c| c[0] as u32 + c[1] as u32 + c[2] as u32 > 30).count();
-        assert!(lit > (W * H / 4) as usize, "frame looks empty");
-        let (mut sr, mut sg, mut sb) = (0u64, 0u64, 0u64);
-        for c in px.chunks(4) {
-            sr += c[0] as u64;
-            sg += c[1] as u64;
-            sb += c[2] as u64;
+        let url = std::env::var("MIO_PREVIEW_CLIP").unwrap();
+        let started = Instant::now();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let th = Thumbnails::start(url, 1, 20, move |data| tx.send(data).is_ok()).unwrap();
+        th.request(Some(14), false, true);
+        let mut seen = vec![];
+        let mut first = Vec::new();
+        let mut changed = false;
+        for _ in 0..20 {
+            let data = rx.recv_timeout(Duration::from_secs(30)).unwrap();
+            assert_eq!(data.len(), 4 + (W * H * 4) as usize);
+            let slot = u32::from_le_bytes(data[..4].try_into().unwrap());
+            assert!(!seen.contains(&slot));
+            if seen.is_empty() {
+                assert_eq!(slot, 14);
+                first.extend_from_slice(&data[4..]);
+                println!("first hover after {:?}", started.elapsed());
+            }
+            changed |= data[4..] != first;
+            seen.push(slot);
         }
-        let n = (W * H) as u64;
-        println!("avg rgb = {} {} {}", sr / n, sg / n, sb / n);
-        std::fs::write(std::env::temp_dir().join("mio-thumb.rgba"), &px).unwrap();
-    }
-
-    #[test]
-    #[ignore]
-    fn background_strip_fills_and_hover_answers() {
-        let th = Thumbnails::start(CLIP);
-        let t = Instant::now();
-        while th.ready() == 0 && t.elapsed() < Duration::from_secs(30) {
-            assert!(!th.failed(), "worker failed");
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        let got = th.request(7.0).expect("nearest thumbnail");
-        println!("first thumbnail after {:?}; nearest to 7s right away: {:.1}s", t.elapsed(), got.0);
+        assert!(changed, "decoder kept returning the same image");
+        println!("20 thumbnails after {:?}", started.elapsed());
     }
 }

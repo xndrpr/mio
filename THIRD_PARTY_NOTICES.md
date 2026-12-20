@@ -5,7 +5,7 @@ projects below, which keep their own licenses.
 
 ## Bundled in release builds
 
-`npm run build:mac` copies these native libraries (from Homebrew) into
+`npm run build:mac` copies these native libraries from [IINA](https://iina.io) into
 `Mio.app/Contents/Frameworks`:
 
 | Component | License | Source |
@@ -19,7 +19,7 @@ projects below, which keep their own licenses.
 Because GPL libraries are linked into the distributed app, binary builds of Mio
 are covered by the GPL (version 3 or later, given the Apache-2.0 Rust
 dependencies). The complete corresponding source is this repository plus the
-upstream sources linked above, at the versions Homebrew provides. To get the
+upstream sources linked above, at the versions bundled by IINA. To get the
 exact list of bundled libraries for a build, run:
 
 ```bash

@@ -44,9 +44,10 @@ The whole app is a ~29 MB DMG.
 - Anime via the catalogs your AIOStreams manifest provides (e.g. Anime Kitsu)
 
 **Sources**
-- Keeps AIOStreams' own ranking, with a *Best Match* card
+- Play resumes the last stream and audio language you used for that film or episode. For a new title, Mio favors manageable HD files, Instant availability and your preferred audio language. Addon order breaks ties.
+- **Change stream** shows up to three picks, including an HDR option when a suitable one is available. Choose an audio language or turn on HDR to narrow those picks and update Play. **Browse all** opens the full list and filters. If your previous stream disappears or the suggested file is 15 GB or larger, quick play opens the title for review. A large file you already chose resumes directly.
 - Dropdown filters: quality, HDR (Dolby Vision, HDR10+, HDR10, SDR), audio language, audio format, source (REMUX, BluRay, WEB-DL…), codec, size, Instant (cached) only, addon
-- Audio languages read from AIOStreams' language field, release tags and flags. **Check audio** reads the real track list from a file's header, so you can find e.g. Russian audio reliably
+- Audio languages read from AIOStreams' language field, release tags and flags. **Check audio** reads the actual tracks for up to 12 Instant files at a time.
 - Extra stream sources (e.g. Torrentio) queried straight from your Mac and merged into one list
 - *Import from Stremio*: reuse the addons you already set up in Stremio for Mac
 
@@ -57,6 +58,8 @@ The whole app is a ~29 MB DMG.
 - Keeps the display awake while playing
 
 **Feels native**
+- Use the moon button in the toolbar or player to choose Ember, Dusk or Classic. Drifting lights appear on featured artwork and paused video. Turn them off separately or use macOS Reduce Motion.
+- Player controls show the estimated finish time. In Ember and Dusk, each seek preview casts a soft glow in the colours of the scene.
 - Real macOS menu bar, two-finger swipe back/forward, window position remembered, no launch flash
 - Header aligned to the actual traffic-light buttons (measured from AppKit), sliding segmented controls, spring animations
 
@@ -73,7 +76,7 @@ Builds run on macOS 12 or later and are ad-hoc signed (not notarized). The first
 3. Optional: add **Extra sources**, such as a personal Torrentio link (Torrentio blocks shared AIOStreams servers but works from your own Mac).
 4. Optional: pick a **preferred audio language**.
 
-If a title shows no sources, turn off *hide errors* in your AIOStreams configuration. Mio then shows AIOStreams' error messages under **Sources**.
+If a title shows no sources, turn off *hide errors* in your AIOStreams configuration. Mio then shows AIOStreams' error messages under **Playback**.
 
 ## Build from source
 

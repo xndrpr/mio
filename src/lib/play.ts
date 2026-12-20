@@ -1,6 +1,8 @@
 import { goto } from "$app/navigation";
 import { settings } from "./settings.svelte";
-import { getAllStreams, streamIdentity, type Stream } from "./streams";
+import { library } from "./library.svelte";
+import { selectStreams, streamIdentity, streamSummary } from "./streamSelection";
+import { getAllStreams, type Stream } from "./streams";
 import type { MediaType } from "./cinemeta";
 
 export interface PlayContext {
@@ -31,32 +33,32 @@ export function playStream(s: Stream, ctx: PlayContext, opts: NavOpts = {}) {
     video: ctx.videoId,
   });
   if (ctx.subtitle) q.set("subtitle", ctx.subtitle);
-  q.set("rid", streamIdentity(s));
-  const lang = ctx.lang ?? settings.audioLanguage;
+  const rid = streamIdentity(s);
+  const previous = library.get(ctx.videoId)?.stream;
+  q.set("rid", rid);
+  q.set("source", streamSummary(s));
+  const lang = ctx.lang ?? (previous?.id === rid ? previous.language : undefined) ?? settings.audioLanguage;
   if (lang) q.set("lang", lang);
   if (ctx.start && ctx.start > 5) q.set("t", String(Math.floor(ctx.start)));
   return goto(`/play?${q}`, { replaceState: !!opts.replace });
 }
 
-/**
- * Play the first stream AIOStreams returns (its order is the user's ranking).
- * Falls back to the title page when nothing is configured or found.
- */
+/** Ask on the title page before switching a missing release or starting a large file. */
 export async function playBest(ctx: PlayContext, opts: NavOpts = {}): Promise<boolean> {
-  if (!settings.allSources.length) {
-    goto(`/title/${ctx.type}/${ctx.metaId}`, { replaceState: !!opts.replace });
-    return false;
-  }
-  try {
-    const [best] = (await getAllStreams(ctx.type, ctx.videoId)).streams;
-    if (best) {
-      await playStream(best, ctx, opts);
-      return true;
+  if (settings.allSources.length) {
+    try {
+      const { streams } = await getAllStreams(ctx.type, ctx.videoId);
+      const previous = library.get(ctx.videoId)?.stream;
+      const { autoPlay } = selectStreams(streams, previous, ctx.lang ?? settings.audioLanguage);
+      if (autoPlay) {
+        await playStream(autoPlay, { ...ctx, start: ctx.start ?? library.resumeAt(ctx.videoId) }, opts);
+        return true;
+      }
+    } catch (e) {
+      console.warn(e);
     }
-  } catch (e) {
-    console.warn(e);
   }
-  goto(`/title/${ctx.type}/${ctx.metaId}`, { replaceState: !!opts.replace });
+  await goto(`/title/${ctx.type}/${ctx.metaId}?video=${encodeURIComponent(ctx.videoId)}`, { replaceState: !!opts.replace });
   return false;
 }
 

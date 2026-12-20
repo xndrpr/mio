@@ -1,6 +1,6 @@
 {
   "name": "mio",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "private": true,
   "description": "A lean, native-feeling macOS player for films, series and anime — Tauri + Svelte + libmpv, streams via AIOStreams",
   "author": "xndrpr",

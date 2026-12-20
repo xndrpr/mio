@@ -1,6 +1,7 @@
 <script lang="ts">
   import { page } from "$app/state";
   import Logo from "./Logo.svelte";
+  import AtmosphereMenu from "./AtmosphereMenu.svelte";
   import Segmented from "./Segmented.svelte";
 
   let { overlay = false }: { overlay?: boolean } = $props();
@@ -17,12 +18,13 @@
 
 <svelte:window onscroll={() => (scrolled = window.scrollY > 8)} />
 
-<header class:overlay class:scrolled data-tauri-drag-region>
+<header data-sveltekit-preload-code="eager" class:overlay class:scrolled data-tauri-drag-region>
   <a href="/" class="brand" aria-label="Mio home"><Logo height={22} /></a>
   <nav aria-label="Main">
     <Segmented variant="glass" items={links.map((l) => ({ value: l.href, label: l.label, href: l.href }))} value={links.find((l) => isActive(l.href))?.href} />
   </nav>
   <div class="right" data-tauri-drag-region>
+    {#key current}<AtmosphereMenu />{/key}
     <a href="/search" class="icon-btn glass" aria-label="Search" class:on={current.startsWith("/search")}>
       <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
     </a>
@@ -43,9 +45,8 @@
     height: var(--control);
     padding: var(--header-top) 40px 12px var(--header-left); /* clear the traffic lights */
     transition:
-      padding 0.35s var(--ease-out),
-      background 0.35s ease,
-      backdrop-filter 0.35s ease;
+      background 0.18s ease,
+      backdrop-filter 0.18s ease;
     background: linear-gradient(180deg, rgba(0, 0, 0, 0.85) 0%, rgba(0, 0, 0, 0) 100%);
   }
   header.scrolled:not(.overlay) {

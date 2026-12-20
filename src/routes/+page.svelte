@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Atmosphere from "$lib/components/Atmosphere.svelte";
   import { onMount } from "svelte";
   import { goto } from "$app/navigation";
   import Shelf from "$lib/components/Shelf.svelte";
@@ -77,6 +78,7 @@
       />
     {/each}
     <div class="shade-left"></div>
+    <Atmosphere />
     <div class="shade-bottom"></div>
 
     {#if current}
@@ -98,7 +100,7 @@
           <div class="actions">
             <button class="btn-primary" onclick={heroPlay} disabled={starting}>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="#000" aria-hidden="true"><path d="M6 3.5v17l15-8.5z" /></svg>
-              {starting ? "Finding a source…" : "Play"}
+              {starting ? "Finding a source…" : current.type === "movie" && library.resumeAt(current.id) ? "Resume" : "Play"}
             </button>
             <a class="btn-secondary" href="/title/{current.type}/{current.id}">Details</a>
           </div>
@@ -197,7 +199,7 @@
     object-fit: cover;
     object-position: center 25%;
     opacity: 0;
-    transition: opacity 1s ease;
+    transition: opacity 0.32s ease;
   }
   .backdrop.shown {
     opacity: 1;
@@ -213,7 +215,7 @@
     right: 0;
     bottom: 0;
     height: 340px;
-    background: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.7) 55%, #000 100%);
+    background: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.7) 55%, var(--bg) 100%);
   }
   .hero-body {
     position: absolute;
@@ -221,18 +223,12 @@
     left: 48px;
     bottom: 130px;
     max-width: 600px;
-    animation: rise 0.6s ease;
-  }
-  @keyframes rise {
-    from {
-      opacity: 0;
-      transform: translateY(10px);
-    }
+    animation: rise-in 0.16s var(--ease-out);
   }
   .eyebrow {
     font-size: 15px;
     font-weight: 600;
-    color: rgba(245, 245, 247, 0.8);
+    color: var(--accent);
   }
   h1 {
     margin: 10px 0 0;
@@ -295,7 +291,8 @@
   }
   .dots button.on {
     width: 24px;
-    background: var(--text);
+    background: var(--highlight);
+    box-shadow: 0 0 12px rgba(var(--glow), 0.6);
   }
 
   .rows {
@@ -372,7 +369,7 @@
     font-weight: 700;
     font-size: 20px;
     letter-spacing: -0.02em;
-    transition: transform 0.45s var(--spring), filter 0.25s ease;
+    transition: transform 0.18s var(--spring), filter 0.25s ease;
   }
   .genre-grid a:hover {
     transform: translateY(-4px);

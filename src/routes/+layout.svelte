@@ -5,6 +5,7 @@
   import Nav from "$lib/components/Nav.svelte";
   import { onMount } from "svelte";
   import { appWindow } from "$lib/window.svelte";
+  import { settings } from "$lib/settings.svelte";
 
   let { children } = $props();
 
@@ -12,6 +13,9 @@
   const path = $derived(page.url.pathname);
   const showNav = $derived(!path.startsWith("/play"));
   const overlayNav = $derived(path === "/" || path.startsWith("/title/"));
+  $effect(() => {
+    document.documentElement.dataset.atmosphere = settings.atmosphere;
+  });
   onMount(() => {
     appWindow.init();
     if (!("__TAURI_INTERNALS__" in window)) return;
@@ -45,8 +49,16 @@
         }),
       );
 
-      // Show the window only once the first frame is painted (no blank flash on launch).
-      requestAnimationFrame(() => requestAnimationFrame(() => win.show()));
+      // A hidden WKWebView can suspend animation frames until the window is shown.
+      // Give it a paint opportunity, but don't wait on the native startup watchdog.
+      const frame = requestAnimationFrame(() => {
+        clearTimeout(fallback);
+        void win.show();
+      });
+      const fallback = setTimeout(() => {
+        cancelAnimationFrame(frame);
+        void win.show();
+      }, 100);
     })();
     return () => unlisten.forEach((u) => u());
   });
@@ -90,8 +102,6 @@
 {#if showNav}
   <Nav overlay={overlayNav} />
 {/if}
-{#key path}
-  <div class="route" class:still={path.startsWith("/play")}>
-    {@render children()}
-  </div>
-{/key}
+<div class="route">
+  {@render children()}
+</div>

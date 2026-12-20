@@ -92,6 +92,7 @@ pub fn run() {
             player::player_command,
             player::player_set,
             player::player_close,
+            player::player_previews,
             player::player_preview,
             probe::probe_audio_tracks,
             stremio::stremio_stream_addons,

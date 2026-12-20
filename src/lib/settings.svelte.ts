@@ -1,6 +1,7 @@
 /** App settings, persisted locally (WKWebView localStorage lives in the app's data dir). */
 
 const KEY = "mio:settings";
+export type Atmosphere = "ember" | "dusk" | "classic";
 
 export interface ExtraSource {
   /** Manifest URL (may contain the user's debrid key — stored locally only). */
@@ -10,6 +11,8 @@ export interface ExtraSource {
 }
 
 interface SettingsData {
+  atmosphere: Atmosphere;
+  driftingLights: boolean;
   aiostreamsUrl: string;
   /** Preferred audio language (display name), "" = original / English. */
   audioLanguage: string;
@@ -17,7 +20,10 @@ interface SettingsData {
   extraSources: ExtraSource[];
 }
 
-const DEFAULTS: SettingsData = { aiostreamsUrl: "", audioLanguage: "", extraSources: [] };
+const DEFAULTS: SettingsData = {
+  aiostreamsUrl: "", audioLanguage: "", extraSources: [],
+  atmosphere: "ember", driftingLights: true,
+};
 
 function load(): SettingsData {
   try {
@@ -40,6 +46,22 @@ class Settings {
 
   #save() {
     localStorage.setItem(KEY, JSON.stringify(this.#data));
+  }
+
+  get atmosphere() {
+    return this.#data.atmosphere;
+  }
+  set atmosphere(v: Atmosphere) {
+    this.#data.atmosphere = v;
+    this.#save();
+  }
+
+  get driftingLights() {
+    return this.#data.driftingLights;
+  }
+  set driftingLights(v: boolean) {
+    this.#data.driftingLights = v;
+    this.#save();
   }
 
   get extraSources(): ExtraSource[] {

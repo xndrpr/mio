@@ -15,7 +15,7 @@
     <!-- SVG so the outline is painted *under* the fill: system-font digits have overlapping
          contours, and a CSS text-stroke would draw those inner lines (the "star" in 2, 6, 9). -->
     <svg class="rank" viewBox="0 0 {rank >= 10 ? 128 : 72} 100" aria-hidden="true">
-      <text x="100%" y="92" text-anchor="end" paint-order="stroke" stroke="#636366" stroke-width="4" stroke-linejoin="round" fill="#1c1c1e">{rank}</text>
+      <text x="100%" y="92" text-anchor="end" paint-order="stroke" stroke="var(--text-3)" stroke-width="4" stroke-linejoin="round" fill="var(--surface)">{rank}</text>
     </svg>
   {/if}
   <span class="stack">

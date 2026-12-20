@@ -1,21 +1,19 @@
 <script lang="ts">
+  import Atmosphere from "$lib/components/Atmosphere.svelte";
+  import { tick } from "svelte";
   import { page } from "$app/state";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { getMeta, episodeLabel, type Meta, type MediaType, type Video } from "$lib/cinemeta";
-  import { getAllStreams, type Stream, type Quality } from "$lib/streams";
+  import { getAllStreams, type Stream } from "$lib/streams";
+  import { selectStreams, streamSummary } from "$lib/streamSelection";
+  import StreamPicker from "$lib/components/StreamPicker.svelte";
   import { settings } from "$lib/settings.svelte";
   import { playStream } from "$lib/play";
   import { library, WATCHED } from "$lib/library.svelte";
   import { formatTime } from "$lib/player.svelte";
   import Segmented from "$lib/components/Segmented.svelte";
-  import FilterMenu from "$lib/components/FilterMenu.svelte";
   import { personPhoto } from "$lib/people";
-  import { invoke } from "@tauri-apps/api/core";
-  import { untrack } from "svelte";
-  import { LANG_CODES, languageName, withVerifiedLanguages } from "$lib/streams";
   import { fade } from "$lib/fade";
-  import { flip } from "svelte/animate";
-  import { fly } from "svelte/transition";
 
   const type = $derived(page.params.type as MediaType);
   const id = $derived(page.params.id as string);
@@ -25,15 +23,13 @@
   let season = $state<number>(1);
   let episode = $state<Video | null>(null);
 
-  let streams = $state<Stream[]>([]);
+  let streams = $state.raw<Stream[]>([]);
+  let audio = $state("Any");
+  let hdrOnly = $state(false);
   /** Non-playable messages from AIOStreams (e.g. "[❌] Torrentio: …"). */
   let notices = $state<string[]>([]);
   let streamsState = $state<"idle" | "loading" | "ok" | "error">("idle");
   let streamsError = $state("");
-  // Source filters ("Any" = no filter).
-  const NO_FILTERS = { quality: "Any", hdr: "Any", source: "Any", audio: "Any", codec: "Any", size: "Any", lang: "Any", provider: "Any" };
-  let f = $state({ ...NO_FILTERS });
-  let instantOnly = $state(false);
   let logoFailed = $state(false);
   let retry = $state(0);
 
@@ -51,7 +47,7 @@
           const eps = (m.videos ?? [])
             .filter((v) => v.season > 0)
             .sort((a, b) => a.season - b.season || a.episode - b.episode);
-          const resumeId = library.resumePoint(i)?.videoId;
+          const resumeId = page.url.searchParams.get("video") ?? library.resumePoint(i)?.videoId;
           const start = eps.find((v) => v.id === resumeId) ?? eps[0];
           season = start?.season ?? 1;
           episode = start ?? null;
@@ -77,9 +73,9 @@
     const url = settings.allSources.map((x) => x.url).join("|");
     void retry;
     streams = [];
+    audio = "Any";
+    hdrOnly = false;
     notices = [];
-    f = { ...NO_FILTERS };
-    instantOnly = false;
     if (!sid || !url) {
       streamsState = "idle";
       return;
@@ -101,109 +97,31 @@
     return () => (cancelled = true);
   });
 
-  const sizeBucket = (b?: number) =>
-    !b ? "" : b < 5e9 ? "Under 5 GB" : b < 15e9 ? "5–15 GB" : b < 40e9 ? "15–40 GB" : "Over 40 GB";
-
-  /** Options for one dimension, with counts, in a sensible order. */
-  function optionsFor(get: (s: Stream) => string | string[], order: string[] = []) {
-    const count = new Map<string, number>();
-    for (const st of streams) {
-      const v = get(st);
-      for (const x of Array.isArray(v) ? v : [v]) if (x && x !== "Other" && x !== "?") count.set(x, (count.get(x) ?? 0) + 1);
-    }
-    const rank = (x: string) => (order.includes(x) ? order.indexOf(x) : 100);
-    return [...count.entries()]
-      .sort((a, b) => rank(a[0]) - rank(b[0]) || b[1] - a[1])
-      .map(([value, n]) => ({ value, count: n }));
-  }
-
-  // Only confident language info participates in the language filter.
-  const confidentLangs = (st: Stream) => (st.languagesUncertain ? [] : st.languages);
-
-  /** Languages found in sources first (your preferred one on top), then every other language. */
-  const langOptions = $derived.by(() => {
-    const pref = settings.audioLanguage;
-    const found = optionsFor(confidentLangs).sort((a, b) => (b.value === pref ? 1 : 0) - (a.value === pref ? 1 : 0));
-    const have = new Set(found.map((o) => o.value));
-    const rest = Object.keys(LANG_CODES).filter((l) => l !== "Latino" && !have.has(l)).sort();
-    const ordered = pref && !have.has(pref) ? [pref, ...rest.filter((l) => l !== pref)] : rest;
-    return [...found, ...ordered.map((value) => ({ value, count: 0 }))];
+  const previous = $derived(streamId ? library.get(streamId)?.stream : undefined);
+  const chosenLanguage = $derived(audio === "Any" ? undefined : audio);
+  const selection = $derived(selectStreams(streams, previous, settings.audioLanguage, { audio: chosenLanguage, hdrOnly }));
+  const best = $derived(selection.primary);
+  const language = $derived.by(() => {
+    if (chosenLanguage) return chosenLanguage;
+    if (selection.last && previous?.language) return previous.language;
+    if (!best || best.languagesUncertain) return;
+    if (best.languages.includes(settings.audioLanguage)) return settings.audioLanguage;
+    if (best.languages.length === 1 && best.languages[0] !== "Unknown") return best.languages[0];
   });
 
-
-  const filterDefs = $derived([
-    { key: "quality", label: "Quality", options: optionsFor((x) => x.quality, ["4K", "1080p", "720p", "SD"]) },
-    { key: "hdr", label: "HDR", options: optionsFor((x) => x.hdrType, ["Dolby Vision", "HDR10+", "HDR10", "HDR", "SDR"]) },
-    { key: "lang", label: "Language", options: langOptions },
-    { key: "audio", label: "Audio", options: optionsFor((x) => x.audioFormat, ["Atmos", "TrueHD", "DTS-HD MA", "DTS-X", "DTS", "DD+", "DD", "AAC", "FLAC"]) },
-    { key: "source", label: "Source", options: optionsFor((x) => x.source, ["REMUX", "BluRay", "WEB-DL", "WEBRip", "HDTV"]) },
-    { key: "codec", label: "Codec", options: optionsFor((x) => x.codec, ["HEVC", "AV1", "H.264"]) },
-    { key: "size", label: "Size", options: optionsFor((x) => sizeBucket(x.size), ["Under 5 GB", "5–15 GB", "15–40 GB", "Over 40 GB"]) },
-    { key: "provider", label: "Addon", options: optionsFor((x) => x.provider) },
-  ] as { key: keyof typeof NO_FILTERS; label: string; options: { value: string; count: number }[] }[]);
-
-  // ---- Real audio tracks: read from the files themselves (Instant/cached sources only,
-  // so nothing new gets downloaded to TorBox). Runs automatically when you pick a language.
-  const canProbe = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-  let checking = $state<{ done: number; total: number } | null>(null);
-  const unchecked = $derived(streams.filter((x) => x.cached && !x.languagesVerified));
-
-  async function checkAudio(limit = 12) {
-    if (checking || !canProbe) return;
-    const targets = unchecked.slice(0, limit);
-    if (!targets.length) return;
-    const sid = streamId;
-    checking = { done: 0, total: targets.length };
-    const queue = [...targets];
-    const worker = async () => {
-      while (queue.length) {
-        const t = queue.shift()!;
-        try {
-          const tracks = await invoke<{ lang?: string }[]>("probe_audio_tracks", { url: t.url });
-          if (streamId !== sid) return;
-          const named = [...new Set(tracks.map((x) => languageName(x.lang)).filter(Boolean))];
-          streams = streams.map((x) => (x.key === t.key ? withVerifiedLanguages(x, named) : x));
-        } catch {
-          /* unreachable source: leave it unverified */
-        }
-        if (checking) checking = { ...checking, done: checking.done + 1 };
-      }
-    };
-    await Promise.all([worker(), worker(), worker()]);
-    checking = null;
+  let picker = $state<StreamPicker>();
+  async function showStreams() {
+    await tick();
+    const panel = document.getElementById("sources");
+    panel?.focus({ preventScroll: true });
+    panel?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
+  // "Choose another stream" in the player goes directly to this episode's full list.
+  const browseAll = $derived(page.url.searchParams.get("streams") === "all" && page.url.searchParams.get("video") === streamId);
   $effect(() => {
-    if (f.lang !== "Any") untrack(() => checkAudio());
+    if (browseAll && meta && streamsState === "ok") void showStreams();
   });
-
-  const anyCached = $derived(streams.some((x) => x.cached));
-  const multiProvider = $derived(new Set(streams.map((x) => x.provider)).size > 1);
-  const filtersActive = $derived(instantOnly || Object.values(f).some((v) => v !== "Any"));
-
-  const visible = $derived(
-    streams.filter(
-      (x) =>
-        (f.quality === "Any" || x.quality === f.quality) &&
-        (f.hdr === "Any" || x.hdrType === f.hdr) &&
-        (f.source === "Any" || x.source === f.source) &&
-        (f.audio === "Any" || x.audioFormat === f.audio) &&
-        (f.codec === "Any" || x.codec === f.codec) &&
-        (f.size === "Any" || sizeBucket(x.size) === f.size) &&
-        (f.lang === "Any" || confidentLangs(x).includes(f.lang)) &&
-        (f.provider === "Any" || x.provider === f.provider) &&
-        (!instantOnly || x.cached),
-    ),
-  );
-
-  /** Short audio-language summary for a source row. */
-  const langLine = (x: Stream) => {
-    if (x.languagesUncertain) return `Multi · ${x.languages.length} languages listed`;
-    if (!x.languages.length) return x.multiAudio ? "Multi audio" : "";
-    const shown = x.languages.slice(0, 4).join(", ");
-    return x.languages.length > 4 ? `${shown} +${x.languages.length - 4}` : shown;
-  };
-  const best = $derived(streams[0] ?? null);
 
   const subtitleLine = $derived(
     type === "series" && episode ? `${episodeLabel(episode)} · ${episode.name ?? episode.title ?? ""}` : "",
@@ -220,7 +138,7 @@
       name: meta.name,
       subtitle: subtitleLine || undefined,
       start: resumeAt,
-      lang: f.lang !== "Any" ? f.lang : undefined,
+      lang: chosenLanguage,
     });
   }
 
@@ -257,7 +175,7 @@
 
   function pickEpisode(v: Video) {
     episode = v;
-    document.getElementById("sources")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    void showStreams();
   }
 
   const facts = $derived(
@@ -279,6 +197,7 @@
       <img class="backdrop" src={meta.background.replace("/medium/", "/large/")} alt="" use:fade />
     {/if}
     <div class="shade-left"></div>
+    <Atmosphere />
     <div class="shade-bottom"></div>
 
     <!-- Back sits directly under the traffic lights, centered on the middle one. -->
@@ -318,6 +237,27 @@
           </button>
           {#if trailer}
             <button class="btn-secondary" onclick={() => openUrl(`https://www.youtube.com/watch?v=${trailer.source}`)}>Trailer</button>
+          {/if}
+        </div>
+        <div class="play-info" aria-live="polite">
+          {#if best}
+            <button class="stream-link" onclick={() => { picker?.showAlternatives(); void showStreams(); }} title={best.filename}>
+              <span>{selection.picks[0].label}</span>
+              <span class="summary">{streamSummary(best)}{language ? " · " + language : ""}</span>
+              <strong>{streams.length > 1 ? "Change stream" : "Details"}</strong>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+            </button>
+          {:else if streamsState === "loading"}
+            Finding a stream…
+          {:else if !settings.allSources.length}
+            <a href="/settings">Connect a source to play</a>
+          {:else if streams.length}
+            <button class="stream-link" onclick={showStreams}>No matches · Change filters</button>
+          {:else if streamsState !== "idle"}
+            <button class="stream-link" onclick={showStreams}>No streams available · See details</button>
+          {/if}
+          {#if previous && selection.missingPrevious && streamsState === "ok"}
+            <div class="unavailable">Last stream unavailable · {previous.summary}</div>
           {/if}
         </div>
       </div>
@@ -360,18 +300,11 @@
 
   {#if meta}
     <section class="lower">
-      <div class="sources" id="sources">
+      <section class="sources" id="sources" tabindex="-1" aria-label="Stream options">
         <div class="h-row">
-          <h2>Sources</h2>
-          {#if subtitleLine}<span class="sub">for {subtitleLine}</span>{/if}
+          <h2>Playback</h2>
+          {#if subtitleLine}<span class="sub">{subtitleLine}</span>{/if}
         </div>
-
-        {#if notices.length}
-          <div class="notices" role="status">
-            <strong>Messages from AIOStreams</strong>
-            {#each notices.slice(0, 6) as n, i (i)}<span>{n}</span>{/each}
-          </div>
-        {/if}
 
         {#if !settings.allSources.length}
           <a class="notice" href="/settings">
@@ -380,7 +313,6 @@
           </a>
         {:else if streamsState === "loading"}
           <div class="skeleton best-skel"></div>
-          <div class="skeleton list-skel"></div>
         {:else if streamsState === "error"}
           <div class="notice">
             <strong>Couldn't load sources</strong><span>{streamsError}</span>
@@ -388,87 +320,23 @@
           </div>
         {:else if streamsState === "ok" && !streams.length}
           <div class="notice">
-            <strong>No sources found</strong>
-            <span>
-              AIOStreams returned an empty list for this title. If that happens for every title, the problem is in your
-              AIOStreams configuration: usually an expired debrid (TorBox) key, or filters that exclude everything.
-            </span>
+            <strong>No streams found</strong>
+            <span>Try again or check your sources in <a href="/settings">Settings</a>.</span>
+            <button class="btn-secondary retry" onclick={() => (retry += 1)}>Try again</button>
           </div>
-        {:else if best}
-          <button class="best" onclick={() => play(best)}>
-            <span class="best-play">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="#000" aria-hidden="true"><path d="M6 3.5v17l15-8.5z" /></svg>
-            </span>
-            <span class="best-text">
-              <span class="best-k">{resumeAt ? `Resume from ${formatTime(resumeAt)} · ` : ""}Best Match{best.cached ? " · Instant" : ""}</span>
-              <span class="best-label">{best.label}</span>
-              <span class="best-meta">{best.meta}{#if langLine(best)}<span class="lang"> · {langLine(best)}</span>{/if}</span>
-            </span>
-          </button>
-
-          {#if streams.length > 1}
-            <div class="filters">
-              {#each filterDefs as d (d.key)}
-                {#if d.options.length > 1 || f[d.key] !== "Any"}
-                  <FilterMenu label={d.label} value={f[d.key]} options={d.options} onchange={(v) => (f[d.key] = v)} />
-                {/if}
-              {/each}
-              {#if anyCached}
-                <button class="toggle" class:on={instantOnly} aria-pressed={instantOnly} onclick={() => (instantOnly = !instantOnly)}>
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z" /></svg>Instant
-                </button>
-              {/if}
-              {#if canProbe && unchecked.length && !checking}
-                <button class="toggle" onclick={() => checkAudio()} title="Read the real audio tracks of Instant sources">
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z" /><path d="M15.5 8.5a5 5 0 0 1 0 7" /></svg>Check audio
-                </button>
-              {/if}
-              {#if filtersActive}
-                <button class="reset" onclick={() => { f = { ...NO_FILTERS }; instantOnly = false; }}>Reset</button>
-              {/if}
-            </div>
-          {/if}
-
-          {#if checking}
-            <div class="checking" role="status">
-              <span class="spin" aria-hidden="true"></span>
-              Checking audio tracks of Instant sources… {checking.done}/{checking.total}
-            </div>
-          {:else if f.lang !== "Any" && !visible.length}
-            <div class="checking" role="status">
-              No checked source has {f.lang} audio{unchecked.length ? "" : ". Try a source that isn't Instant, or another release"}.
-              {#if canProbe && unchecked.length}
-                <button class="link" onclick={() => checkAudio(24)}>Check {Math.min(unchecked.length, 24)} more</button>
-              {/if}
-            </div>
-          {/if}
-
-          <div class="count">{visible.length} source{visible.length === 1 ? "" : "s"}</div>
-          <div class="list">
-            {#each visible as s, i (s.key)}
-              <button
-                class="row" onclick={() => play(s)}
-                animate:flip={{ duration: 320, easing: (t) => 1 - Math.pow(1 - t, 3) }}
-                in:fly={{ y: 8, duration: 260, delay: Math.min(i, 10) * 18 }} title={s.filename ?? s.raw.description ?? ""}>
-                <span class="badge" class:hi={s.quality === "4K"}>{s.quality}</span>
-                <span class="row-text">
-                  <span class="row-label">{s.label}{#if multiProvider}<span class="prov">{s.provider}</span>{/if}</span>
-                  <span class="row-meta">{s.meta}</span>
-                  {#if langLine(s)}
-                    <span class="row-lang">
-                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z" /><path d="M15.5 8.5a5 5 0 0 1 0 7" /></svg>
-                      {langLine(s)}
-                      {#if s.languagesVerified}<span class="verified" title="Checked from the file's audio tracks">✓ verified</span>{/if}
-                    </span>
-                  {/if}
-                </span>
-                {#if s.cached}<span class="instant" title="Cached on TorBox">Instant</span>{/if}
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8e8e93" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
-              </button>
-            {/each}
-          </div>
+        {:else if streams.length}
+          {#key streamId}
+            <StreamPicker bind:this={picker} bind:streams bind:audio bind:hdrOnly {selection} {play} {resumeAt} {browseAll} />
+          {/key}
         {/if}
-      </div>
+
+        {#if notices.length}
+          <details class="notices" open={!streams.length}>
+            <summary>Source messages ({notices.length})</summary>
+            {#each notices as n, i (i)}<span>{n}</span>{/each}
+          </details>
+        {/if}
+      </section>
 
       <aside>
         <h2>About</h2>
@@ -507,7 +375,7 @@
   }
   .hero {
     position: relative;
-    min-height: 720px;
+    min-height: clamp(560px, 76vh, 720px);
     overflow: hidden;
     background: linear-gradient(180deg, #1a2129 0%, #0b0e12 100%);
   }
@@ -518,7 +386,7 @@
     height: 100%;
     object-fit: cover;
     object-position: center 20%;
-    animation: fade 0.6s ease;
+    animation: fade 0.25s ease;
   }
   @keyframes fade {
     from {
@@ -536,7 +404,7 @@
     right: 0;
     bottom: 0;
     height: 320px;
-    background: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.75) 60%, #000 100%);
+    background: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.75) 60%, var(--bg) 100%);
   }
   .back {
     /* Scrolls away with the hero, so it never sits on top of page content. */
@@ -570,16 +438,16 @@
     top: calc(var(--header-top) + var(--control) + 16px);
   }
   .hero-body {
-    animation: rise-in 0.7s var(--ease-out) both;
+    animation: rise-in 0.16s var(--ease-out);
     position: relative;
     z-index: 2;
     max-width: 640px;
-    padding: 170px 48px 110px;
+    padding: clamp(108px, 17vh, 170px) 48px 100px;
   }
   .eyebrow {
     font-size: 15px;
     font-weight: 600;
-    color: rgba(245, 245, 247, 0.8);
+    color: var(--accent);
   }
   h1 {
     margin: 10px 0 0;
@@ -626,16 +494,48 @@
     cursor: default;
   }
 
+  .play-info {
+    min-height: 24px;
+    margin-top: 12px;
+    font-size: 14px;
+    color: rgba(245, 245, 247, 0.85);
+    text-shadow: 0 1px 5px #000;
+  }
+  .stream-link {
+    max-width: 100%;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 0;
+    border: 0;
+    background: transparent;
+    white-space: nowrap;
+    text-shadow: inherit;
+  }
+  .summary {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .summary::before {
+    content: "· ";
+  }
+  .stream-link strong {
+    margin-left: 8px;
+    color: var(--text);
+    font-weight: 600;
+  }
+  .stream-link:hover strong, .notice a, .play-info a {
+    text-decoration: underline;
+  }
+  .unavailable {
+    color: #ffd59a;
+    margin-top: 4px;
+  }
   .episodes {
     position: relative;
     z-index: 3;
     margin-top: -60px;
     padding-left: 48px;
-  }
-  .filters {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
   }
   .shelf {
     display: flex;
@@ -682,7 +582,7 @@
     display: block;
     height: 4px;
     border-radius: 2px;
-    background: var(--text);
+    background: var(--accent);
   }
   .ep-art img {
     width: 100%;
@@ -691,7 +591,7 @@
   }
   .ep.current .ep-art::after {
     opacity: 1;
-    box-shadow: inset 0 0 0 3px var(--text);
+    box-shadow: inset 0 0 0 3px var(--highlight);
   }
   .ep-n {
     margin-top: 6px;
@@ -722,6 +622,7 @@
     min-width: 0;
     scroll-margin-top: 24px;
   }
+  .sources:focus { outline: none; }
   .h-row {
     display: flex;
     align-items: baseline;
@@ -761,95 +662,7 @@
     background: var(--surface-2);
   }
 
-  .best {
-    width: 100%;
-    display: flex;
-    align-items: center;
-    gap: 18px;
-    margin-top: 14px;
-    padding: 20px;
-    border-radius: 18px;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    background: linear-gradient(135deg, var(--surface-2) 0%, var(--surface) 100%);
-    text-align: left;
-    transition: border-color 0.15s;
-  }
-  .best:hover {
-    border-color: rgba(255, 255, 255, 0.3);
-  }
-  .best-play {
-    flex: 0 0 52px;
-    width: 52px;
-    height: 52px;
-    border-radius: 26px;
-    background: var(--text);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .best-text {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-  }
-  .best-k {
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--text-2);
-  }
-  .best-label {
-    font-size: 19px;
-    font-weight: 700;
-    margin-top: 2px;
-  }
-  .best-meta {
-    font-size: 14px;
-    color: var(--text-2);
-    margin-top: 4px;
-  }
-  .filters {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-    margin-top: 20px;
-  }
-  .toggle,
-  .reset {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 34px;
-    padding: 0 14px;
-    border: 0;
-    border-radius: 999px;
-    background: rgba(120, 120, 128, 0.16);
-    color: var(--text-2);
-    font-size: 14px;
-    font-weight: 600;
-    transition: background 0.2s ease, color 0.2s ease, transform 0.15s ease;
-  }
-  .toggle:hover,
-  .reset:hover {
-    background: rgba(120, 120, 128, 0.3);
-    color: var(--text);
-  }
-  .toggle.on {
-    background: var(--text);
-    color: #000;
-  }
-  .toggle:active,
-  .reset:active {
-    transform: scale(0.96);
-  }
-  .reset {
-    background: transparent;
-  }
   .notices {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
     margin-top: 14px;
     padding: 14px 18px;
     border-radius: 14px;
@@ -857,142 +670,15 @@
     border: 1px solid rgba(255, 159, 10, 0.3);
     font-size: 14px;
   }
+  .notices summary {
+    cursor: pointer;
+  }
   .notices span {
+    display: block;
+    margin-top: 6px;
+    overflow-wrap: anywhere;
     color: #ffd59a;
   }
-  .checking {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin-top: 14px;
-    padding: 12px 16px;
-    border-radius: 12px;
-    background: var(--surface);
-    color: var(--text-2);
-    font-size: 14px;
-  }
-  .checking .link {
-    margin-left: auto;
-    border: 0;
-    background: none;
-    color: var(--text);
-    font-weight: 600;
-    font-size: 14px;
-  }
-  .spin {
-    width: 14px;
-    height: 14px;
-    border-radius: 50%;
-    border: 2px solid rgba(255, 255, 255, 0.2);
-    border-top-color: var(--text);
-    animation: spin 0.8s linear infinite;
-  }
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
-    }
-  }
-  .prov {
-    margin-left: 8px;
-    padding: 1px 6px;
-    border-radius: 5px;
-    background: rgba(255, 255, 255, 0.1);
-    color: var(--text-2);
-    font-size: 11px;
-    font-weight: 700;
-    vertical-align: 2px;
-  }
-  .verified {
-    margin-left: 6px;
-    color: #9fe3b0;
-    font-size: 12px;
-    font-weight: 600;
-  }
-  .row-lang {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin-top: 3px;
-    font-size: 13px;
-    color: #d1d1d6;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .row-lang svg {
-    flex: 0 0 auto;
-    color: var(--text-2);
-  }
-  .lang {
-    color: #d1d1d6;
-  }
-  .count {
-    margin: 22px 4px 10px;
-    font-size: 14px;
-    color: var(--text-2);
-  }
-  .list {
-    border-radius: 16px;
-    overflow: hidden;
-    background: var(--surface);
-  }
-  .row {
-    width: 100%;
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    padding: 14px 18px;
-    border: 0;
-    border-top: 1px solid rgba(255, 255, 255, 0.08);
-    background: transparent;
-    text-align: left;
-  }
-  .row:first-child {
-    border-top: 0;
-  }
-  .row:hover {
-    background: rgba(255, 255, 255, 0.05);
-  }
-  .badge {
-    flex: 0 0 56px;
-    text-align: center;
-    padding: 4px 0;
-    border-radius: 6px;
-    background: rgba(120, 120, 128, 0.3);
-    font-size: 12px;
-    font-weight: 700;
-  }
-  .badge.hi {
-    background: var(--text);
-    color: #000;
-  }
-  .row-text {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-  }
-  .row-label {
-    font-size: 16px;
-    font-weight: 500;
-  }
-  .row-meta {
-    font-size: 14px;
-    color: var(--text-2);
-    margin-top: 2px;
-  }
-  .row-label,
-  .row-meta {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .instant {
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--text-2);
-  }
-
   .skeleton {
     margin-top: 14px;
     border-radius: 18px;
@@ -1002,10 +688,6 @@
   }
   .best-skel {
     height: 92px;
-  }
-  .list-skel {
-    height: 220px;
-    margin-top: 22px;
   }
   @keyframes shimmer {
     to {

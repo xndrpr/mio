@@ -10,6 +10,9 @@
   --glass: rgba(60, 60, 67, 0.45);
   --glass-strong: rgba(44, 44, 46, 0.82);
   --fill: rgba(120, 120, 128, 0.36);
+  --accent: var(--text);
+  --highlight: var(--text);
+  --art-ring: inset 0 0 0 2px rgba(255, 255, 255, 0.9);
   --radius: 14px;
   --blur: blur(24px) saturate(1.6);
   /* Motion */
@@ -36,15 +39,62 @@
   font-synthesis: none;
 }
 
+:root[data-atmosphere="ember"] {
+  --bg: #100d0c;
+  --surface: #231d1a;
+  --surface-2: #342b27;
+  --text: #fff9f2;
+  --text-2: #bcb0a8;
+  --text-3: #846958;
+  --glass: rgba(59, 43, 36, 0.56);
+  --glass-strong: rgba(43, 33, 29, 0.94);
+  --fill: rgba(148, 121, 104, 0.38);
+  --accent: #ffbe79;
+  --highlight: #ffe4bb;
+  --glow: 255, 128, 52;
+}
+:root[data-atmosphere="dusk"] {
+  --bg: #100e17;
+  --surface: #221e2c;
+  --surface-2: #342d41;
+  --text: #fcf7ff;
+  --text-2: #b9afc9;
+  --text-3: #756485;
+  --glass: rgba(53, 42, 69, 0.56);
+  --glass-strong: rgba(39, 32, 51, 0.94);
+  --fill: rgba(136, 117, 155, 0.4);
+  --accent: #e3b7fd;
+  --highlight: #f2dcff;
+  --glow: 186, 122, 251;
+}
+:root:is([data-atmosphere="ember"], [data-atmosphere="dusk"]) {
+  --art-ring: inset 0 0 0 2px var(--highlight), inset 0 0 24px rgba(var(--glow), 0.22);
+  --line: rgba(var(--glow), 0.21);
+}
+
 html,
 body {
   margin: 0;
   min-height: 100%;
   background: var(--bg);
-  overflow-x: hidden;
+  overflow-x: clip;
   user-select: none;
   -webkit-user-select: none;
   cursor: default;
+}
+
+/* Keep the same content width on short and long pages, including when
+   macOS uses non-overlay scrollbars. Only the document scrolls vertically. */
+html:not(.video) {
+  scrollbar-gutter: stable;
+}
+@supports not (scrollbar-gutter: stable) {
+  html:not(.video) { overflow-y: scroll; }
+}
+
+html:not(.video) body {
+  background-image: radial-gradient(ellipse 85vw 490px at 14% 0, rgba(var(--glow), 0.105), transparent);
+  background-repeat: no-repeat;
 }
 
 /* The player route shows mpv's native view through a transparent page. */
@@ -71,13 +121,14 @@ button {
 
 a,
 button,
+input[type="range"],
 [role="tab"] {
   cursor: pointer;
 }
 button:disabled {
   cursor: default;
 }
-input,
+input:not([type="range"]),
 textarea {
   cursor: text;
 }
@@ -136,9 +187,18 @@ a {
   font-size: 17px;
 }
 .btn-primary {
-  background: var(--text);
+  background-color: var(--text);
+  background-image: linear-gradient(155deg, var(--text), var(--highlight));
   color: #000;
 }
+.hero .btn-primary:enabled {
+  box-shadow: 0 4px 32px rgba(var(--glow), 0.28);
+  transition: transform 0.15s ease, box-shadow 0.35s ease;
+}
+.hero .btn-primary:enabled:hover {
+  box-shadow: 0 4px 42px rgba(var(--glow), 0.5);
+}
+
 .btn-secondary {
   background: var(--fill);
   backdrop-filter: var(--blur);
@@ -155,15 +215,14 @@ a {
   transform: translateZ(0);
   backface-visibility: hidden;
   -webkit-mask-image: -webkit-radial-gradient(white, black); /* keeps rounded clipping during transforms */
-  will-change: transform;
-  transition: transform 0.45s var(--spring);
+  transition: transform 0.18s var(--spring);
 }
 .lift::after {
   content: "";
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.9);
+  box-shadow: var(--art-ring);
   opacity: 0;
   transition: opacity 0.25s ease;
   pointer-events: none;
@@ -190,7 +249,7 @@ a {
 /* Images fade in once decoded instead of popping. */
 img.fade {
   opacity: 0;
-  transition: opacity 0.5s ease;
+  transition: opacity 0.18s ease;
 }
 img.fade.loaded {
   opacity: 1;
@@ -212,38 +271,14 @@ img.fade.loaded {
   background: rgba(120, 120, 128, 0.5);
 }
 
-/* ---- Page entrance (content only; the nav stays put) ---- */
-@keyframes page-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-}
-.route:not(.still) {
-  animation: page-in 0.32s var(--ease-out) both;
-}
-
-/* ---- Staggered entrance for rows and grids ---- */
+/* Keep the first frame usable and avoid extending the scrollable area
+   with entrance transforms on cards and shelves. */
 @keyframes rise-in {
-  from {
-    opacity: 0;
-    transform: translateY(14px);
-  }
+  from { opacity: 0.68; }
 }
 .stagger > * {
-  animation: rise-in 0.55s var(--ease-out) both;
+  animation: rise-in 0.14s var(--ease-out);
 }
-.stagger > :nth-child(2) { animation-delay: 30ms; }
-.stagger > :nth-child(3) { animation-delay: 60ms; }
-.stagger > :nth-child(4) { animation-delay: 90ms; }
-.stagger > :nth-child(5) { animation-delay: 120ms; }
-.stagger > :nth-child(6) { animation-delay: 150ms; }
-.stagger > :nth-child(7) { animation-delay: 180ms; }
-.stagger > :nth-child(8) { animation-delay: 210ms; }
-.stagger > :nth-child(9) { animation-delay: 240ms; }
-.stagger > :nth-child(10) { animation-delay: 270ms; }
-.stagger > :nth-child(11) { animation-delay: 300ms; }
-.stagger > :nth-child(n + 12) { animation-delay: 330ms; }
 
 @media (prefers-reduced-motion: reduce) {
   *,

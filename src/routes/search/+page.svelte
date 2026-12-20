@@ -23,13 +23,12 @@
   let searched = $state("");
   let input: HTMLInputElement;
 
-  let timer: ReturnType<typeof setTimeout>;
   let gen = 0;
 
   $effect(() => {
     const q = query.trim();
     void animeSearch; // re-run once the manifest's anime search is known
-    clearTimeout(timer);
+    const my = ++gen;
     if (q.length < 2) {
       films = [];
       series = [];
@@ -39,11 +38,14 @@
       return;
     }
     loading = true;
-    timer = setTimeout(() => run(q), 280);
+    const timer = setTimeout(() => run(q, my), 160);
+    return () => {
+      clearTimeout(timer);
+      gen++;
+    };
   });
 
-  async function run(q: string) {
-    const my = ++gen;
+  async function run(q: string, my: number) {
     goto(`/search?q=${encodeURIComponent(q)}`, { replaceState: true, keepFocus: true, noScroll: true });
     const [m, s, a] = await Promise.all([
       getCatalog("movie", "top", { search: q }).catch(() => []),

@@ -1,7 +1,10 @@
 /** Streams from the user's AIOStreams addon (Stremio stream protocol). */
 
 import { addonBase, settings } from "./settings.svelte";
+import { streamIdentity } from "./streamSelection";
 import type { MediaType } from "./cinemeta";
+
+export { formatSize, streamIdentity } from "./streamSelection";
 
 export interface RawStream {
   name?: string;
@@ -22,7 +25,7 @@ export interface Stream {
   url: string;
   quality: Quality;
   label: string; // "2160p · HDR10 · WEB-DL"
-  meta: string; // "9.4 GB · Atmos · HEVC"
+  meta: string; // "Atmos · 5.1 · HEVC"
   size?: number;
   hdr: boolean;
   hdrType: HdrType;
@@ -51,13 +54,28 @@ export async function getStreamsWithNotices(
   const res = await fetch(`${addonBase(manifestUrl)}/stream/${type}/${encodeURIComponent(id)}.json`);
   if (!res.ok) throw new Error(`AIOStreams returned ${res.status}`);
   const { streams = [] } = (await res.json()) as { streams?: RawStream[] };
-  const playable = (s: RawStream) => !!s.url && /^https?:/i.test(s.url);
-  const notices = streams
-    .filter((s) => !playable(s))
-    .map((s) => [s.name, s.title ?? s.description].filter(Boolean).join(" — ").replace(/\s+/g, " ").trim())
-    .filter(Boolean);
-  // Keep AIOStreams' own order (it already sorts by the user's rules); only playable URLs.
-  return { streams: streams.filter(playable).map(parseStream).map(applyKnownLanguages), notices };
+  const playable = (s: RawStream) => {
+    if (!s.url || !/^https?:/i.test(s.url)) return false;
+    try {
+      return !!new URL(s.url).hostname;
+    } catch {
+      return false;
+    }
+  };
+  // Keep addon order for ties and read the audio cache only once per response.
+  const known = readKnown();
+  const results: Stream[] = [];
+  const notices: string[] = [];
+  for (const raw of streams) {
+    if (playable(raw)) {
+      const stream = parseStream(raw, results.length);
+      results.push(applyKnownLanguages(stream, known[streamIdentity(stream)]));
+    } else {
+      const notice = [raw.name, raw.title ?? raw.description].filter(Boolean).join(" — ").replace(/\s+/g, " ").trim();
+      if (notice) notices.push(notice);
+    }
+  }
+  return { streams: results, notices };
 }
 
 export async function getStreams(manifestUrl: string, type: MediaType, id: string): Promise<Stream[]> {
@@ -107,15 +125,15 @@ const RE = {
   q1080: /\b1080[pi]\b/i,
   q720: /\b720p\b/i,
   qsd: /\b(480p|576p|360p|sd)\b/i,
-  dv: /\b(dolby ?vision|dovi|dv)\b/i,
-  hdr10only: /\bhdr10\b(?!\+|plus)/i,
-  hdr10p: /\bhdr10(\+|plus)\b/i,
+  dv: /\b(dolby[ .-]?vision|dovi|dv)\b/i,
+  hdr10only: /\bhdr[ .-]?10\b/i,
+  hdr10p: /\bhdr[ .-]?10\s*(?:\+|plus\b)/i,
   hdr: /\bhdr(10)?\b/i,
   source: /\b(remux|blu-?ray|bdrip|web-?dl|webrip|web|hdtv|dvdrip|cam|ts)\b/i,
   codec: /\b(hevc|x265|h\.?265|av1|x264|h\.?264|avc)\b/i,
   audio: /\b(atmos|truehd|dts-?hd(?:[ .]?ma)?|dts-?x|dts|ddp ?5\.1|ddp|dd\+|eac3|ac3|aac|flac)\b/i,
   channels: /\b(7\.1|5\.1|2\.0)\b/,
-  size: /(\d+(?:[.,]\d+)?)\s*(TB|GB|MB)\b/i,
+  size: /(\d+(?:[.,]\d+)?)\s*([TGM])(i?)B\b/i,
   cached: /⚡|\+\]|\[(?:TB|RD|AD|PM|DL|ED)\+|\bcached\b|instant/i,
 };
 
@@ -136,7 +154,8 @@ function parseStream(s: RawStream, i: number): Stream {
     const m = text.match(RE.size);
     if (m) {
       const n = parseFloat(m[1].replace(",", "."));
-      size = n * { TB: 1e12, GB: 1e9, MB: 1e6 }[m[2].toUpperCase() as "TB" | "GB" | "MB"];
+      const power = "KMGT".indexOf(m[2].toUpperCase()) + 1;
+      size = n * (m[3] ? 1024 : 1000) ** power;
     }
   }
 
@@ -153,7 +172,7 @@ function parseStream(s: RawStream, i: number): Stream {
   const label = [qualityName(quality), hdrType !== "SDR" ? hdrType : "", source && normSource(source)]
     .filter(Boolean)
     .join(" · ");
-  const meta = [size ? formatSize(size) : "", audioFormat !== "Other" ? audioFormat : "", channels, codec && normCodec(codec)]
+  const meta = [audioFormat !== "Other" ? audioFormat : "", channels, codec && normCodec(codec)]
     .filter(Boolean)
     .join(" · ");
 
@@ -163,7 +182,7 @@ function parseStream(s: RawStream, i: number): Stream {
     url: s.url!,
     quality,
     label: label || firstLine(s.title || s.description || s.name || "Stream"),
-    meta: meta || firstLine(s.name || ""),
+    meta,
     size,
     hdr: dv || !!hdrTag,
     hdrType,
@@ -208,12 +227,6 @@ function normAudio(a: string) {
   if (l.startsWith("ddp") || l === "dd+" || l === "eac3") return "DD+";
   if (l === "ac3") return "DD";
   return a.toUpperCase();
-}
-
-export function formatSize(bytes: number) {
-  if (bytes >= 1e12) return (bytes / 1e12).toFixed(1) + " TB";
-  if (bytes >= 1e9) return (bytes / 1e9).toFixed(1) + " GB";
-  return Math.round(bytes / 1e6) + " MB";
 }
 
 // ---- Audio languages ----
@@ -328,11 +341,6 @@ export function parseLanguages(text: string): { languages: string[]; multiAudio:
 
 const KNOWN_KEY = "mio:audio-langs";
 
-/** Stable identity for a release across sessions (debrid URLs change, filenames don't). */
-export function streamIdentity(s: Pick<Stream, "filename" | "url" | "size">) {
-  return s.filename ? `${s.filename}|${s.size ?? ""}` : s.url.split("?")[0];
-}
-
 function readKnown(): Record<string, string[]> {
   try {
     return JSON.parse(localStorage.getItem(KNOWN_KEY) ?? "{}");
@@ -354,8 +362,7 @@ export function rememberAudioLanguages(identity: string, languages: string[]) {
   }
 }
 
-function applyKnownLanguages(s: Stream): Stream {
-  const known = readKnown()[streamIdentity(s)];
+function applyKnownLanguages(s: Stream, known?: string[]): Stream {
   if (!known?.length) return s;
   return { ...s, languages: known, multiAudio: known.length > 1, languagesUncertain: false, languagesVerified: true };
 }
@@ -376,13 +383,14 @@ export const LANG_CODES: Record<string, string> = {
   Hebrew: "he,heb", Thai: "th,tha", Vietnamese: "vi,vie", Bulgarian: "bg,bul", Croatian: "hr,hrv",
   Serbian: "sr,srp", Slovak: "sk,slo,slk", Slovenian: "sl,slv", Indonesian: "id,ind", Malay: "ms,may,msa",
   Tamil: "ta,tam", Telugu: "te,tel", Persian: "fa,per,fas", Lithuanian: "lt,lit", Latvian: "lv,lav",
-  Estonian: "et,est",
+  Estonian: "et,est", Malayalam: "ml,mal", Kannada: "kn,kan", Bengali: "bn,ben", Urdu: "ur,urd",
+  Filipino: "fil,tl,tgl",
 };
 
 /** Display name for an ISO 639 code from mpv's track list. */
 export function languageName(code?: string) {
-  if (!code) return "";
-  const c = code.toLowerCase();
+  if (!code || /^(und|unknown)$/i.test(code)) return "";
+  const c = code.toLowerCase().split("-")[0];
   for (const [name, codes] of Object.entries(LANG_CODES)) if (codes.split(",").includes(c)) return name === "Latino" ? "Spanish" : name;
   return code.toUpperCase();
 }

@@ -23,7 +23,7 @@ class Player {
   buffering = $state(true);
   seeking = $state(false);
   ended = $state(false);
-  cached = $state(0); // seconds buffered ahead of time-pos
+  cacheEnd = $state(0); // absolute timestamp of the last buffered packet
   volume = $state(100);
   muted = $state(false);
   tracks = $state<Track[]>([]);
@@ -32,8 +32,23 @@ class Player {
 
   #unlisten: UnlistenFn | null = null;
 
-  async open(url: string, start?: number, meta: { title?: string; subtitle?: string; alang?: string } = {}) {
+  #restoreTracks?: { audio?: number; sub: number | "no" };
+
+  async open(
+    url: string,
+    start?: number,
+    meta: { title?: string; subtitle?: string; alang?: string; restoreTracks?: boolean } = {},
+  ) {
+    if (!meta.restoreTracks) this.#restoreTracks = undefined;
+    else if (this.tracks.length) {
+      this.#restoreTracks = {
+        audio: this.audioTracks.find((t) => t.selected)?.id,
+        sub: this.subTracks.find((t) => t.selected)?.id ?? "no",
+      };
+    }
     this.reset();
+    const resume = start && start > 5 ? start : null;
+    this.time = resume ?? 0;
     if (!this.#unlisten) {
       this.#unlisten = await listen<{ name: string; value: unknown }>("mpv", (e) =>
         this.#apply(e.payload.name, e.payload.value),
@@ -42,7 +57,7 @@ class Player {
     try {
       await invoke("player_open", {
         url,
-        start: start && start > 5 ? start : null,
+        start: resume,
         title: meta.title ?? null,
         subtitle: meta.subtitle ?? null,
         alang: meta.alang ?? null,
@@ -89,8 +104,9 @@ class Player {
     this.duration = 0;
     this.paused = false;
     this.buffering = true;
+    this.seeking = false;
     this.ended = false;
-    this.cached = 0;
+    this.cacheEnd = 0;
     this.tracks = [];
     this.loaded = false;
     this.error = null;
@@ -99,7 +115,8 @@ class Player {
   #apply(name: string, v: unknown) {
     switch (name) {
       case "time-pos":
-        this.time = (v as number) ?? 0;
+        // Keep the resume point if mpv loses the stream.
+        if (typeof v === "number") this.time = v;
         break;
       case "duration":
         this.duration = (v as number) ?? 0;
@@ -123,12 +140,18 @@ class Player {
         this.muted = !!v;
         break;
       case "demuxer-cache-time":
-        this.cached = (v as number) ?? 0;
+        this.cacheEnd = (v as number) ?? 0;
         break;
       case "track-list":
         this.tracks = Array.isArray(v) ? (v as Track[]) : [];
         break;
       case "file-loaded":
+        if (this.#restoreTracks) {
+          const { audio, sub } = this.#restoreTracks;
+          this.#restoreTracks = undefined;
+          if (audio !== undefined) void this.set("aid", String(audio));
+          void this.set("sid", String(sub));
+        }
         this.loaded = true;
         this.buffering = false;
         break;

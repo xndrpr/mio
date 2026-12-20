@@ -1,5 +1,6 @@
 /** Local library: saved titles ("My List") and watch progress. Stored in localStorage. */
 
+import type { PlayedStream } from "./streamSelection";
 import { getMeta, type MediaType, type Video } from "./cinemeta";
 
 export interface LibItem {
@@ -22,6 +23,7 @@ export interface Progress {
   time: number;
   duration: number;
   updatedAt: number;
+  stream?: PlayedStream;
   /** Queued as the next episode after finishing the previous one. */
   upNext?: boolean;
 }
@@ -117,6 +119,7 @@ class Library {
         subtitle: next.subtitle,
         time: 0,
         duration: existing?.duration ?? 0,
+        stream: existing?.stream,
         updatedAt: Date.now(),
         upNext: true,
       };

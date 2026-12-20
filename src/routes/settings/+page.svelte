@@ -181,7 +181,7 @@
 
   <section class="card">
     <h2>Playback</h2>
-    <p class="hint">Mio picks this audio track when a file has it, otherwise English.</p>
+    <p class="hint">Mio ranks streams with this audio language higher. You can choose another language under Playback on each title.</p>
     <label for="alang">Preferred audio language</label>
     <select id="alang" value={settings.audioLanguage} onchange={(e) => (settings.audioLanguage = e.currentTarget.value)}>
       <option value="">English / original</option>

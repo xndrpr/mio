@@ -14,7 +14,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::nowplaying;
 use crate::power::NoSleep;
-use crate::preview::Thumbnails;
+use crate::preview::{Thumbnails, MAX_THUMBS};
 use crate::video::VideoSurface;
 
 struct Session {
@@ -194,7 +194,11 @@ pub async fn player_open(
 ) -> Result<(), String> {
     // Preferred audio languages, e.g. "ru,rus" (falls back to English).
     let alang = alang.filter(|a| !a.is_empty()).map(|a| format!("{a},en,eng")).unwrap_or_else(|| "en,eng".into());
-    *state.url.lock().unwrap() = url.clone();
+    {
+        let mut current = state.url.lock().unwrap();
+        drop(state.preview.lock().unwrap().take());
+        *current = url.clone();
+    }
     {
         let mut now = state.now.lock().unwrap();
         now.title = title.unwrap_or_else(|| "Mio".into());
@@ -219,6 +223,13 @@ pub async fn player_open(
         init.set_option("input-vo-keyboard", "no")?;
         init.set_option("osc", "no")?;
         init.set_option("osd-level", 0i64)?;
+        // A dropped HTTP range request can look like EOF while the existing
+        // buffer still plays. Retry transient failures at the same byte offset.
+        init.set_option("network-timeout", 15.0f64)?;
+        init.set_option(
+            "stream-lavf-o",
+            "reconnect=1,reconnect_on_network_error=1,reconnect_on_http_error=5xx,reconnect_delay_max=4,reconnect_max_retries=3",
+        )?;
         init.set_option("cache", "yes")?;
         init.set_option("demuxer-max-bytes", "400MiB")?;
         init.set_option("demuxer-readahead-secs", 120i64)?;
@@ -278,31 +289,30 @@ pub async fn player_set(
     .map_err(mpv_err)
 }
 
-/// Nearest ready thumbnail to `time`: 4 bytes (f32 LE, the thumbnail's time) + RGBA
-/// pixels (preview::W × preview::H). Empty when nothing is ready yet. A negative time
-/// just starts the background strip.
+/// Stream each thumbnail once as a little-endian slot number followed by RGBA.
+/// An empty packet means this source cannot be sampled.
 #[tauri::command]
-pub async fn player_preview(state: State<'_, PlayerState>, time: f64) -> Result<tauri::ipc::Response, String> {
-    let url = state.url.lock().unwrap().clone();
-    if url.is_empty() {
-        return Err("nothing playing".into());
+pub async fn player_previews(
+    state: State<'_, PlayerState>,
+    url: String,
+    slots: u32,
+    frames: tauri::ipc::Channel<tauri::ipc::Response>,
+) -> Result<(), String> {
+    let current = state.url.lock().unwrap();
+    if url.is_empty() || url != *current || !(1..=MAX_THUMBS).contains(&slots) {
+        return Err("invalid preview session".into());
     }
-    let mut cell = state.preview.lock().unwrap();
-    if cell.as_ref().map_or(true, |t| t.url != url) {
-        *cell = Some(Thumbnails::start(&url));
+    *state.preview.lock().unwrap() = Some(Thumbnails::start(url, frames.id(), slots, move |data| {
+        frames.send(tauri::ipc::Response::new(data)).is_ok()
+    })?);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn player_preview(state: State<'_, PlayerState>, id: u32, slot: Option<u32>, buffering: bool, ahead: bool) {
+    if let Some(th) = state.preview.lock().unwrap().as_ref().filter(|th| th.id == id) {
+        th.request(slot, buffering, ahead);
     }
-    let th = cell.as_ref().unwrap();
-    if th.failed() {
-        return Err("previews unavailable for this stream".into());
-    }
-    Ok(tauri::ipc::Response::new(match th.request(time) {
-        Some((t, px)) => {
-            let mut out = (t as f32).to_le_bytes().to_vec();
-            out.extend_from_slice(&px);
-            out
-        }
-        None => Vec::new(),
-    }))
 }
 
 #[tauri::command]
